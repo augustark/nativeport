@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="NativePort developer guide. Convert JavaScript DOM helpers to React Native views, review dependencies and test an Expo gallery."
+    />
+    <title>NativePort · Developer guide</title>
+    <link rel="stylesheet" href="./style.css" />
+    <script src="./guide.js" defer></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to guide</a>
+    <header>
+      <div>
+        <a class="brand" href="#start"
+          ><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+            <rect width="32" height="32" rx="9" fill="#184c43" />
+            <path
+              d="M8 23V9l15 14V9"
+              fill="none"
+              stroke="#d9fb87"
+              stroke-width="3"
+              stroke-linejoin="round"
+            />
+            <circle cx="23" cy="9" r="3" fill="#d9fb87" /></svg
+          >NativePort</a
+        ><span>Developer guide</span><a href="#commands">CLI reference ↓</a>
+      </div>
+    </header>
+    <div class="layout">
+      <nav aria-label="Guide">
+        <strong>Get started</strong> <a href="#start">Quick start</a><a href="#commands">Commands</a
+        ><a href="#input">Supported input</a>
+        <strong>Build &amp; review</strong>
+        <a href="#output">Read the reports</a><a href="#samples">Sample props</a
+        ><a href="#expo">Custom Expo entry</a><a href="#android">Android checks</a>
+        <strong>Reference</strong><a href="#trouble">Troubleshooting</a
+        ><a href="#develop">Development</a>
+      </nav>
+      <main id="main">
+        <section id="start">
+          <div class="eyebrow">01 / Quick start</div>
+          <h1>From DOM helpers to React Native</h1>
+          <p class="lead">
+            Generate a component, trace its dependencies and open it in Expo. The included demo runs
+            locally with Node.js 22.18+ and npm.
+          </p>
+          <pre><code>npm ci
+npm test
+npm run demo</code></pre>
+          <p>
+            From your clone, open <code>output/review.md</code>. The demo links one helper and
+            produces a view named <code>HomeWelcome</code>.
+          </p>
+          <div class="preview">
+            <div>
+              <small>Source · home.js</small
+              ><code
+                >element.replaceChildren(<br />
+                el('h2', {}, greeting(name))<br />)</code
+              >
+            </div>
+            <div><small>Expected sample</small><b>Hello, Ada!</b></div>
+          </div>
+          <p>Run the preview in a compatible Expo client or development build.</p>
+          <pre><code>cd output/expo
+npm install
+npm start</code></pre>
+          <aside>
+            Choose a fresh output path for every conversion. It must sit outside the source tree,
+            and its parent folder must exist.
+          </aside>
+        </section>
+        <section id="commands">
+          <h2>Commands</h2>
+          <p>
+            Run these from the NativePort root. Replace <code>../web</code> with your source folder.
+            Use <code>node cli.js --help</code> for the short form.
+          </p>
+          <h3>Analyze</h3>
+          <pre><code>node cli.js analyze ../web audit</code></pre>
+          <p>
+            Find browser globals, missing imports and modules blocked by dependencies. Start here
+            when estimating manual work.
+          </p>
+          <h3>Convert</h3>
+          <pre><code>node cli.js convert ../web converted el</code></pre>
+          <p>
+            Replace <code>el</code> with your element helper. Omit it to copy only candidate modules
+            and generate reports.
+          </p>
+          <h3>Batch</h3>
+          <pre><code>node cli.js batch examples/hello/web gallery el examples/hello/samples.js</code></pre>
+          <p>
+            Convert and export all discovered view factories to a single Expo gallery. A factory can
+            represent a screen or part of one. Without the optional sample file, the gallery lists
+            entries needing inputs.
+          </p>
+          <h3>Expo</h3>
+          <pre><code>node cli.js expo converted mobile ./preview/App.jsx</code></pre>
+          <p>
+            Use your own entry to control navigation and real data. Omitting the entry selects the
+            Anemoly Weight pilot, which needs its own web source.
+          </p>
+        </section>
+        <section id="input">
+          <h2>Supported input</h2>
+          <p>
+            NativePort scans JavaScript ES modules with explicit relative imports. It checks
+            <code>.js</code>, <code>.mjs</code> and <code>.jsx</code> files. JSX syntax triggers
+            review for direct reuse. Dependencies, hidden folders, symlinks and common build folders
+            are skipped.
+          </p>
+          <pre><code>import { greeting } from './message.js'
+
+export function welcome() {
+  const element = el('section', { className: 'card' })
+  return {
+    element,
+    show(name) {
+      element.replaceChildren(
+        el('h2', { className: 'title' }, greeting(name))
+      )
+    },
+  }
+}</code></pre>
+          <p>
+            The converter recognizes named calls shaped like
+            <code>el(tag, props, ...children)</code>. It supports nested calls, simple events,
+            synchronous updates, selected CSS rules and SVG helpers. Straightforward views become
+            JSX. Mutable views use a React rendering runtime.
+          </p>
+          <p>
+            Review async operations, browser event propagation, storage, media queries and complex
+            selectors manually. TypeScript source needs a separate conversion step.
+          </p>
+        </section>
+        <section id="output">
+          <h2>Read the reports</h2>
+          <dl>
+            <dt>review.md</dt>
+            <dd>Start with the dependency table. Look for required values and skipped elements.</dd>
+            <dt>report.json</dt>
+            <dd>
+              Inspect <code>files[file].elements.factories</code> for export names, source lines and
+              dependencies. Check <code>css.skipped</code> for omitted rules.
+            </dd>
+            <dt>core/</dt>
+            <dd>
+              Candidate modules copied with relative paths intact. Run their tests before relying on
+              them.
+            </dd>
+            <dt>screens/</dt>
+            <dd>
+              Import these wrappers first. They combine <code>drafts/</code> with automatically
+              linked helpers from <code>bindings/</code>.
+            </dd>
+            <dt>batch.json</dt>
+            <dd>Stable source and export IDs for each gallery entry. Use them as sample keys.</dd>
+            <dt>expo/</dt>
+            <dd>The batch gallery project. Install its dependencies separately.</dd>
+          </dl>
+          <aside>
+            Keep reports and generated apps local until reviewed. They can contain original source,
+            expressions and assets. Run only trusted inputs.
+          </aside>
+        </section>
+        <section id="samples">
+          <h2>Sample props</h2>
+          <p>
+            Find the ID in <code>batch.json</code>. Export one object from your samples file with a
+            key for each view you want to render.
+          </p>
+          <pre><code>export default {
+  'home.js#HomeWelcome': {
+    showArgs: ['Ada'],
+  },
+}</code></pre>
+          <ul>
+            <li><code>args</code> initializes the view.</li>
+            <li><code>showArgs</code> supplies positional arguments to <code>show</code>.</li>
+            <li><code>dependencies</code> provides missing helpers or overrides linked values.</li>
+          </ul>
+          <p>
+            Keep references stable until the underlying data changes. Rebuilding a runtime view
+            resets local closure state. Keep sample helpers in the same module or use
+            <code>native-output/</code> imports.
+          </p>
+        </section>
+        <section id="expo">
+          <h2>Custom Expo entry</h2>
+          <p>
+            Try this with the demo. From the repository root, save the following as
+            <code>preview/App.jsx</code>.
+          </p>
+          <pre><code>import { HomeWelcome } from 'native-output/screens/home.js.jsx'
+
+export default function App() {
+  return &lt;HomeWelcome showArgs={['Ada']} /&gt;
+}</code></pre>
+          <pre><code>node cli.js expo output mobile ./preview/App.jsx
+cd mobile
+npm install
+npm run bundle</code></pre>
+          <p>
+            The exporter follows static imports under the entry folder and rewrites
+            <code>native-output/</code> paths relative to the conversion. Include file extensions.
+            Dependencies are limited to those listed in <code>src/expo.js</code>. Handle assets,
+            dynamic imports and additional packages manually.
+          </p>
+          <p>
+            The bundle step checks Android and iOS JavaScript builds. To install an APK, continue
+            with the gallery instructions below.
+          </p>
+        </section>
+        <section id="android">
+          <h2>Android checks</h2>
+          <p>
+            Use a disposable x86_64 Android Studio emulator with JDK 17, the Android SDK and ADB
+            available. These PowerShell commands use the <code>gallery</code> folder from the batch
+            example. Start in the repository root.
+          </p>
+          <pre><code>adb devices
+Push-Location gallery/expo
+npm install
+node node_modules/expo/bin/cli prebuild --platform android --no-install
+Set-Location android
+$env:NODE_ENV = 'production'
+.\gradlew.bat :app:assembleRelease -PreactNativeArchitectures=x86_64
+Pop-Location</code></pre>
+          <p>
+            Replace the example serial with your emulator's serial. Use a fresh emulator without an
+            existing <code>dev.nativeport.batch</code> installation.
+          </p>
+          <pre><code>adb -s emulator-5554 install gallery/expo/android/app/build/outputs/apk/release/app-release.apk
+node src/batch/check.mjs gallery emulator-5554</code></pre>
+          <p>
+            Open <code>gallery/android-results/index.html</code>. The checker captures visible
+            screens and verifies accessibility content. A rendered entry can still have layout or
+            interaction issues. Review the PNGs and test critical flows separately.
+          </p>
+        </section>
+        <section id="trouble">
+          <h2>Troubleshooting</h2>
+          <details open>
+            <summary>Output already exists</summary>
+            <p>
+              Use another directory name. Keep previous runs for comparison. For another demo, run
+              the batch command with a fresh target.
+            </p>
+          </details>
+          <details>
+            <summary>No generated views</summary>
+            <p>
+              Check the helper name, source file extensions and <code>factorySkips</code> in the
+              report. Leaf components alone do not create gallery entries.
+            </p>
+          </details>
+          <details>
+            <summary>Needs fixture or missing adapters</summary>
+            <p>
+              Match the exact case of the view ID. Add the required helpers to its
+              <code>dependencies</code> object. Regenerate the batch with your sample file.
+            </p>
+          </details>
+          <details>
+            <summary>Import outside project</summary>
+            <p>
+              Keep entry helpers inside the entry folder. Access converted files through
+              <code>native-output/</code> with explicit file extensions.
+            </p>
+          </details>
+        </section>
+        <section id="develop">
+          <h2>Development</h2>
+          <p>
+            Start at <code>src/run.js</code>. Analysis, component generation, styles, dependency
+            linking and Expo export each have a separate module. The native renderer lives in
+            <code>src/templates/</code>.
+          </p>
+          <p>
+            Add a regression case in <code>tests/nativeport.test.mjs</code>, run
+            <code>npm test</code>, then generate a fresh demo. The optional Weight viewer and
+            screenshot comparisons are documented in <code>examples/anemoly/README.md</code>.
+          </p>
+          <a href="#start">Back to quick start ↑</a>
+        </section>
+      </main>
+    </div>
+  </body>
+</html>

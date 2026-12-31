@@ -1,6 +1,6 @@
 import postcss from 'postcss'
 import { tokensFor, isRoot } from './tokens.js'
-import { declare, length, parseSelector, split, IMPORTANT, NOT_APPLICABLE } from './templates/css.js'
+import { declare, length, parseSelector, split, IMPORTANT, NOT_APPLICABLE } from './templates/dom/css.js'
 
 const BELOW = 0.02
 

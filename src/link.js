@@ -3,10 +3,13 @@ import path from 'node:path'
 import { parse } from '@babel/parser'
 import babel from '@babel/traverse'
 import globals from 'globals'
+import { importPath } from './layout.js'
 import { NATIVE_GLOBALS, UNSUPPORTED_DOM } from './web-apis.js'
 
+const NATIVE_FILES = { element: 'src/dom/index.ts', svg: 'src/dom/svg.ts' }
+
 // Extract only the declarations reachable from a view, even in modules with browser-only siblings.
-export function linkViews(root, files, helper) {
+export function linkViews(root, files, helper, places) {
   const index = new Map(),
     outputs = new Map()
   function bindings(file) {
@@ -147,11 +150,8 @@ export function linkViews(root, files, helper) {
         continue
       }
       if (entry.native === 'svg') svg = true
-      const target = entry.native
-        ? 'drafts/' + (entry.native === 'svg' ? 'svg.js' : 'runtime.js')
-        : (files[entry.target].candidate ? 'core/' : 'bindings/') + entry.target
-      const rel = path.posix.relative(path.posix.dirname('bindings/' + file), target)
-      const from = rel.startsWith('.') ? rel : './' + rel
+      const target = entry.native ? NATIVE_FILES[entry.native] : places.get(entry.target).helpers
+      const from = importPath(places.get(file).helpers, target)
       const original = entry.native ?? entry.imported
       if (!imports.has(from)) imports.set(from, [])
       imports.get(from).push(original === id ? id : original + ' as ' + id)
@@ -161,49 +161,7 @@ export function linkViews(root, files, helper) {
     )
     const imported = [...entries.values()].filter((r) => !r.entry.code).map((r) => r.id)
     if (imported.length) lines.push('export {' + imported.join(',') + '}')
-    modules[file] = [...lines, ...body].join('\n\n')
+    modules[file] = [lines.join('\n'), ...body].join('\n\n')
   }
-  const screens = {}
-  for (const [file, row] of Object.entries(files)) {
-    const views = row.elements?.factories
-    if (!views?.length) continue
-    const lines = [
-      'import * as drafts from ' +
-        JSON.stringify(
-          path.posix.relative(path.posix.dirname('screens/' + file), 'drafts/' + file + '.jsx'),
-        ),
-    ]
-    if (views.some((f) => f.linked.length && f.kind === 'runtime'))
-      lines.push("import {useMemo} from 'react'")
-    if (views.some((f) => f.linked.length))
-      lines.push(
-        'import * as linked from ' +
-          JSON.stringify(
-            path.posix.relative(path.posix.dirname('screens/' + file), 'bindings/' + file),
-          ),
-      )
-    for (const view of views) {
-      if (view.linked.length && view.kind === 'runtime') {
-        lines.push(
-          'export function ' +
-            view.name +
-            '({dependencies,...props}){const resolved=useMemo(()=>({...linked,...dependencies}),[dependencies]);return <drafts.' +
-            view.name +
-            ' {...props} dependencies={resolved}/>}',
-        )
-        continue
-      }
-      lines.push(
-        view.linked.length
-          ? 'export function ' +
-              view.name +
-              '({dependencies,...props}){return <drafts.' +
-              view.name +
-              ' {...props} dependencies={{...linked,...dependencies}}/>}'
-          : 'export const ' + view.name + '=drafts.' + view.name,
-      )
-    }
-    screens[file + '.jsx'] = lines.join('\n')
-  }
-  return { modules, svg, screens }
+  return { modules, svg }
 }

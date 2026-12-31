@@ -1,3 +1,4 @@
+import { el } from './dom.js'
 import { greeting } from './message.js'
 
 export function welcome() {

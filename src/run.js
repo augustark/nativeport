@@ -1,256 +1,139 @@
-import os from 'node:os'
-import { batch, gallery } from './batch/build.js'
-import { exportExpo } from './expo.js'
-import { linkViews } from './link.js'
-import { format } from 'prettier'
-import { stylesheets, styleModule } from './styles.js'
 import fs from 'node:fs'
 import path from 'node:path'
 import { analyze } from './analyze.js'
-import { components } from './components.js'
+import { buildProject } from './project.js'
+import { applyUpdate, planUpdate, readRecord } from './update.js'
+import { startPreview } from './preview.js'
 
-const NATIVE_FONT = /\.(ttf|otf)$/i
-const TEMPLATES = ['runtime.js', 'css.js']
+const SETTLE_MS = 250
+const LABELS = {
+  add: 'Add',
+  update: 'Update',
+  remove: 'Remove',
+  conflict: 'Conflict, your version kept',
+  keep: 'Edited by you, kept',
+}
+const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`
 
-// Without an entry file, the export is a gallery of every converted view.
-function exportConversion(root, out, entry) {
-  if (entry) return exportExpo(root, out, entry)
-  const report = JSON.parse(fs.readFileSync(path.join(root, 'report.json'), 'utf8'))
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'nativeport-entry-'))
-  try {
-    return gallery(root, report, undefined, work, out).files
-  } finally {
-    fs.rmSync(work, { recursive: true, force: true })
+function resolveFolders(source, dest) {
+  const root = fs.realpathSync(source)
+  if (!fs.statSync(root).isDirectory()) throw Error(source + ' is not a folder')
+  const parent = path.dirname(path.resolve(dest))
+  if (!fs.existsSync(parent)) throw Error('Create the parent folder first: ' + parent)
+  const target = path.join(fs.realpathSync(parent), path.basename(path.resolve(dest)))
+  const relative = path.relative(root, target)
+  if (!relative || (!path.isAbsolute(relative) && relative.split(path.sep)[0] !== '..'))
+    throw Error('Choose an app folder outside the source folder')
+  return { root, target }
+}
+function appName(root, target, chosen, record) {
+  if (chosen ?? record?.name) return chosen ?? record.name
+  const manifest = path.join(root, 'package.json')
+  const name = fs.existsSync(manifest) && JSON.parse(fs.readFileSync(manifest, 'utf8')).name
+  return (name || path.basename(target)).replace(/^@[^/]+\//, '')
+}
+const listErrors = (files) => Object.entries(files).map(([file, error]) => `  ${file}: ${error}`).join('\n')
+// A half-finished edit in the source must not remove the files that were converted from it earlier.
+function refuseNewErrors(unreadable, record) {
+  if (!record) return
+  const fresh = Object.entries(unreadable).filter(([file]) => !record.unreadable?.includes(file))
+  if (fresh.length) throw Error('Fix these source files first. The app was not changed.\n' + listErrors(Object.fromEntries(fresh)))
+}
+async function prepare(source, dest, options) {
+  const { root, target } = resolveFolders(source, dest)
+  const record = readRecord(target)
+  const name = appName(root, target, options.name, record)
+  const samples = options.samples && fs.readFileSync(options.samples, 'utf8')
+  const built = await buildProject(root, { name, helper: options.helper ?? record?.helper, samples })
+  refuseNewErrors(built.unreadable, record)
+  // Without --samples, the file from an earlier run stays as it is.
+  if (record && !samples && fs.existsSync(path.join(target, 'src/samples.ts')))
+    built.project.get('src/samples.ts').data = fs.readFileSync(path.join(target, 'src/samples.ts'), 'utf8')
+  const { plan, files } = planUpdate(target, built.project, record)
+  const next = { name, helper: built.helper, summary: built.summary, views: built.views, unreadable: Object.keys(built.unreadable), files }
+  return { root, target, plan, next, ...built, isNew: !record }
+}
+function describe(plan, isDetailed) {
+  for (const [kind, label] of Object.entries(LABELS)) {
+    if (!plan[kind].length) continue
+    console.log(`${label}: ${plural(plan[kind].length, 'file')}`)
+    if (isDetailed || kind === 'conflict') for (const name of plan[kind]) console.log('  ' + name)
   }
+  if (plan.conflict.length)
+    console.log('To take the new version of a conflicting file, delete yours and convert again.')
 }
 
-export async function run([mode, source, dest, helper, ...extra]) {
-  if (
-    !['analyze', 'convert', 'batch', 'expo'].includes(mode) ||
-    !source ||
-    !dest ||
-    extra.length > (mode === 'batch' ? 1 : 0) ||
-    (mode === 'batch' && !helper) ||
-    (helper && mode === 'analyze')
-  )
-    throw Error(
-      'Usage: nativeport analyze|convert|batch|expo SOURCE NEW_OUTPUT [ELEMENT_HELPER_OR_ENTRY] [SAMPLES]',
-    )
-  const root = fs.realpathSync(source)
-  const out = path.join(
-    fs.realpathSync(path.dirname(path.resolve(dest))),
-    path.basename(path.resolve(dest)),
-  )
-  const relative = path.relative(root, out)
-  if (!relative || (!path.isAbsolute(relative) && relative.split(path.sep)[0] !== '..'))
-    throw Error('Choose an output outside the source tree')
-  if (mode === 'expo') {
-    console.log(exportConversion(root, out, helper), 'Expo files written to', out)
-  } else {
-    const report = analyze(root)
-    fs.mkdirSync(out)
-    function write(name, data) {
-      const target = path.join(out, name)
-      fs.mkdirSync(path.dirname(target), { recursive: true })
-      fs.writeFileSync(target, data, { flag: 'wx' })
-    }
-    console.log(report.modules, 'modules', report.tests, 'test files including helpers')
-    if (mode === 'convert' || mode === 'batch') {
-      write('core/package.json', '{"type":"module","private":true}\n')
-      let count = 0,
-        skipped = 0,
-        empty = 0,
-        deferred = 0,
-        factories = 0,
-        replacements = 0
-      if (helper) {
-        const sources = Object.entries(report.styles)
-          .filter(([, r]) => !r.error)
-          .map(([file]) => [file, fs.readFileSync(path.join(root, file), 'utf8')])
-        const css = stylesheets(Object.fromEntries(sources))
-        const dark = stylesheets(Object.fromEntries(sources), true)
-        const fonts = []
-        for (const { file, line, family, urls } of css.fonts) {
-          const url = urls.find((u) => NATIVE_FONT.test(u) && !/^(https?|data):/.test(u))
-          const from = url && path.resolve(root, path.dirname(file), url)
-          const isInside = from && !path.relative(root, from).startsWith('..')
-          if (!isInside || !fs.existsSync(from)) {
-            css.skipped.push({ file, line, reason: '@font-face ' + family + ' needs a local TTF or OTF file' })
-            continue
-          }
-          const name = path.basename(from)
-          if (!fonts.some((f) => f.file === name)) write('fonts/' + name, fs.readFileSync(from))
-          fonts.push({ family, file: name })
-        }
-        report.css = {
-          rules: css.rules.length,
-          skipped: css.skipped,
-          notApplicable: css.notApplicable,
-          fonts,
-        }
-        const code = styleModule(css, dark)
-        write(
-          'drafts/styles.js',
-          await format(code, { parser: 'babel', semi: false, singleQuote: true }),
-        )
-        for (const name of TEMPLATES)
-          write('drafts/' + name, fs.readFileSync(new URL('./templates/' + name, import.meta.url)))
-      }
-      for (const [file, row] of Object.entries(report.files)) {
-        const src = path.join(root, file)
-        if (row.candidate) write('core/' + file, fs.readFileSync(src))
-        if (!helper || row.test || row.issues.some((i) => i.reason.startsWith('analysis failed')))
-          continue
-        const runtime = path.posix.relative(path.posix.dirname(file), 'runtime.js')
-        const base = path.posix.parse(file).name.replace(/page$/i, '')
-        const result = components(
-          fs.readFileSync(src, 'utf8'),
-          helper,
-          runtime.startsWith('.') ? runtime : './' + runtime,
-          base,
-        )
-        replacements += result.replacements.length
-        factories += result.factories.length
-        empty += result.empty.filter((e) => e.status === 'empty').length
-        deferred += result.empty.filter((e) => e.status === 'deferred').length
-        if (result.converted.length || result.factories.length || result.replacements.length)
-          write(
-            'drafts/' + file + '.jsx',
-            await format(result.output, {
-              parser: 'babel',
-              semi: false,
-              singleQuote: true,
-              printWidth: 90,
-            }),
-          )
-        count += result.converted.length
-        skipped += result.skipped.length
-        const { output, ...details } = result
-        if (Object.values(details).some((items) => items.length)) row.elements = details
-      }
-      if (helper) {
-        const links = linkViews(root, report.files, helper)
-        for (const [file, code] of Object.entries(links.modules))
-          write(
-            'bindings/' + file,
-            await format(code, { parser: 'babel', semi: false, singleQuote: true }),
-          )
-        for (const [file, code] of Object.entries(links.screens))
-          write(
-            'screens/' + file,
-            await format(code, { parser: 'babel', semi: false, singleQuote: true }),
-          )
-        if (links.svg)
-          write('drafts/svg.js', fs.readFileSync(new URL('./templates/svg.js', import.meta.url)))
-        report.bindings = {
-          files: Object.keys(links.modules),
-          packages: links.svg ? ['react-native-svg'] : [],
-        }
-        const modules = Object.values(report.files).flatMap((f) => f.elements ?? [])
-        const direct = modules.flatMap((m) => m.factories).filter((f) => f.kind === 'direct').length
-        const reused = modules.flatMap((m) => m.reused).length
-        const linked = modules.flatMap((m) => m.factories.flatMap((f) => f.linked)).length
-        const required = modules.flatMap((m) => m.factories.flatMap((f) => f.required)).length
-        report.summary = {
-          linked,
-          required,
-          drafts: count,
-          replacements,
-          factories,
-          direct,
-          reused,
-          empty,
-          deferred,
-          skipped,
-          losses: modules.flatMap((m) => m.losses).length,
-          cssRules: report.css.rules,
-          cssSkipped: report.css.skipped.length,
-        }
-        console.log(report.summary)
-      }
-    }
-    write('report.json', JSON.stringify(report, null, 2) + '\n')
-    const table = [
-      '# NativePort review',
-      '',
-      report.modules.candidates + ' of ' + report.modules.total + ' modules are reuse candidates.',
-      report.tests.candidates + ' of ' + report.tests.total + ' test files and helpers qualify.',
-      '',
-      ...(report.summary
-        ? [
-            Object.entries(report.summary)
-              .map(([key, n]) => n + ' ' + key)
-              .join(', '),
-            '',
-            'Empty and deferred elements are excluded from standalone draft counts. See report.json for lines, dependencies and CSS omissions.',
-            '',
-          ]
-        : []),
-      ...(report.summary
-        ? [
-            'Direct views are included in the totals above. Reused call sites share an export within the same module.',
-            '',
-          ]
-        : []),
-      'Static checks only. Review runtime behavior before shipping.',
-      '',
-      '| File | Status | Direct findings or blocked imports | Drafts / factories / empty or deferred / skipped |',
-      '|---|---|---|---|',
-    ]
-    for (const [file, row] of Object.entries(report.files)) {
-      const reasons = [...new Set(row.issues.map((i) => i.reason)), ...row.blockedBy]
-      const counts = row.elements
-        ? [row.elements.converted, row.elements.factories, row.elements.empty, row.elements.skipped]
-            .map((a) => a.length)
-            .join(' / ')
-        : ''
-      table.push(
-        [
-          '',
-          file,
-          row.candidate ? 'Candidate' : 'Review',
-          reasons.join(', ').replaceAll('\n', ' ').replaceAll('|', '/'),
-          counts,
-          '',
-        ].join('|'),
-      )
-    }
-    if (report.bindings) {
-      table.push(
-        '',
-        '## View dependencies',
-        '',
-        'Linked counts refer to references across views. Review the generated bindings before use.',
-        '',
-        '| View | Linked | Supply manually |',
-        '|---|---|---|',
-      )
-      for (const row of Object.values(report.files))
-        for (const view of row.elements?.factories ?? [])
-          table.push(
-            '| ' +
-              view.name +
-              ' | ' +
-              view.linked.length +
-              ' / ' +
-              view.dependencies.length +
-              ' | ' +
-              (view.required.join(', ') || 'None') +
-              ' |',
-          )
-    }
-    if (report.summary) {
-      const losses = Object.entries(report.files).flatMap(([file, row]) =>
-        [...(row.elements?.losses ?? []), ...(row.elements?.skipped ?? [])].map((l) => ({ file, ...l })),
-      )
-      const section = (title, rows) =>
-        table.push('', '## ' + title, '', ...(rows.length ? rows : ['None']))
-      const place = ({ file, line, reason }) =>
-        '- ' + file + ':' + line + ' ' + reason.replace(/\s+/g, ' ').slice(0, 160)
-      section('Functionality to finish by hand', losses.map(place))
-      section('Styles not converted', report.css.skipped.map(place))
-    }
-    write('review.md', table.join('\n') + '\n')
-    if (mode === 'batch') batch(out, report, extra[0])
+export async function convert(source, dest, options = {}) {
+  const { target, project, plan, next, summary, isNew, unreadable } = await prepare(source, dest, options)
+  applyUpdate(target, project, plan, next)
+  if (isNew) {
+    console.log(`Created ${target}`)
+    console.log(`${plural(summary.screens, 'screen')}, ${plural(summary.views, 'view')}, ${plural(summary.utils, 'logic module')}`)
+    if (Object.keys(unreadable).length) console.log('Skipped, could not be read:\n' + listErrors(unreadable))
+    console.log('Read docs/conversion.md for what is left, then run npm install and npm start in the app.')
+  } else if (plan.add.length + plan.update.length + plan.remove.length + plan.conflict.length) describe(plan)
+  else console.log('Already up to date')
+  return { target, plan, summary }
+}
+export async function diff(source, dest, options = {}) {
+  const { plan } = await prepare(source, dest, options)
+  const count = plan.add.length + plan.update.length + plan.remove.length + plan.conflict.length
+  if (count) describe(plan, true)
+  else console.log('No changes')
+  return plan
+}
+// Converts again after each save. A mistake in the source is reported and the app stays as it was.
+export function watch(source, dest, options = {}, onUpdate = () => {}) {
+  let timer,
+    running = Promise.resolve()
+  const update = () => {
+    running = running
+      .then(() => convert(source, dest, options))
+      .then(onUpdate)
+      .catch((error) => console.error('Not converted:', error.message))
   }
+  const watcher = fs.watch(source, { recursive: true }, (_, file) => {
+    if (/(^|[\\/])(node_modules|\.[^\\/]+)([\\/]|$)/.test(file ?? '')) return
+    clearTimeout(timer)
+    timer = setTimeout(update, SETTLE_MS)
+  })
+  console.log('Watching', source)
+  return () => {
+    clearTimeout(timer)
+    watcher.close()
+  }
+}
+export async function preview(source, dest, options = {}) {
+  await convert(source, dest, options)
+  const { root, target } = resolveFolders(source, dest)
+  const session = await startPreview({ source: root, app: target, siteUrl: options.url, shouldOpen: !options['no-open'] })
+  const stopWatching = watch(source, dest, options, session.refresh)
+  return {
+    ...session,
+    stop() {
+      stopWatching()
+      session.stop()
+    },
+  }
+}
+export function check(source, dest) {
+  const { modules, tests, files } = analyze(fs.realpathSync(source))
+  const rows = Object.entries(files).filter(([, row]) => !row.test)
+  const lines = [
+    '# Source check',
+    '',
+    `${modules.candidates} of ${modules.total} modules and ${tests.candidates} of ${tests.total} test files work without a browser.`,
+    '',
+    '| Module | Ready | Browser features or blocked imports |',
+    '| --- | --- | --- |',
+    ...rows.map(([file, row]) => {
+      const reasons = [...new Set(row.issues.map((i) => i.reason)), ...row.blockedBy]
+      return `| ${file} | ${row.candidate ? 'Yes' : 'No'} | ${reasons.join(', ').replace(/[|\n]/g, ' ')} |`
+    }),
+    '',
+  ]
+  console.log(lines[2])
+  if (!dest) return console.log('Add a file name to save the full list, such as check.md')
+  fs.writeFileSync(dest, lines.join('\n'), { flag: 'wx' })
+  console.log('Saved', dest)
 }

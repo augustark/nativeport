@@ -1,4 +1,4 @@
-// Shared by the converter and generated apps, so it must run in Hermes: no Node APIs, no eval.
+// Runs in Hermes: no Node APIs, no eval.
 
 const REM = 16
 const SIDES = ['Top', 'Right', 'Bottom', 'Left']

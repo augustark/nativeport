@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Compare original and converted</title>
+<style>
+:root { color-scheme: light dark; --line: light-dark(#d9dedb, #303633); }
+* { box-sizing: border-box; }
+body { margin: 0; height: 100vh; display: grid; grid-template-rows: auto 1fr; font: 15px/1.4 system-ui, sans-serif; }
+header { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+label { display: flex; gap: 8px; align-items: center; }
+select { font: inherit; min-height: 34px; }
+main { display: flex; justify-content: center; gap: 24px; padding: 16px; min-height: 0; overflow: auto; }
+section { display: grid; grid-template-rows: auto 1fr; gap: 8px; width: var(--width, 390px); flex: none; }
+h1, h2 { margin: 0; font-size: 15px; }
+iframe { width: 100%; height: 100%; border: 1px solid var(--line); border-radius: 12px; background: Canvas; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Original and converted</h1>
+  <label>Screen <select id="route"></select></label>
+  <label>Width <select id="width"><option value="390">Phone, 390</option><option value="768">Tablet, 768</option></select></label>
+  <span id="status" role="status"></span>
+</header>
+<main>
+  <section><h2>Original</h2><iframe id="original" title="Original site"></iframe></section>
+  <section><h2>Converted</h2><iframe id="converted" title="Converted app"></iframe></section>
+</main>
+<script>
+const byId = (id) => document.getElementById(id)
+const POLL_MS = 1500
+let state, isReady = false
+const showConverted = () => { byId('converted').src = state.converted + byId('route').value }
+async function isRunning(url) {
+  try { await fetch(url, { mode: 'no-cors' }); return true } catch { return false }
+}
+function fillRoutes(paths) {
+  const chosen = byId('route').value || '/'
+  byId('route').replaceChildren(...['/', ...paths].map((path) => new Option(path === '/' ? 'All screens' : path.slice(1), path, false, path === chosen)))
+}
+async function poll() {
+  try {
+    const next = await (await fetch('/state')).json()
+    if (!state) {
+      if (next.original) byId('original').src = next.original
+      else byId('original').srcdoc = 'Run the preview with --url to show your site here.'
+    } else if (next.version !== state.version && next.original) byId('original').src = next.original
+    if (JSON.stringify(next.paths) !== JSON.stringify(state?.paths)) fillRoutes(next.paths)
+    state = next
+    if (!isReady) {
+      byId('status').textContent = 'Starting the converted app'
+      isReady = await isRunning(state.converted)
+      if (isReady) { byId('status').textContent = ''; showConverted() }
+    }
+  } catch { byId('status').textContent = 'The preview has stopped' }
+  setTimeout(poll, POLL_MS)
+}
+byId('route').onchange = showConverted
+byId('width').onchange = (event) => document.body.style.setProperty('--width', event.target.value + 'px')
+poll()
+</script>
+</body>
+</html>

@@ -64,7 +64,7 @@ function draft(node,helper,source,inputs,inline,prefix='') {
 }
 
 // Keep closure state and branch order for synchronous view factories.
-function factory(p,helper,source,unique) {
+function factory(p,helper,source,unique,wire) {
   const fn=p.node
   const label=fn.id?.name ?? (p.parentPath.isVariableDeclarator() && p.parent.id.name)
   if (fn.async || fn.generator || !label || !fn.body.body?.length) return
@@ -112,28 +112,37 @@ function factory(p,helper,source,unique) {
   if (reason) return {line,reason}
   const ids=[...dependencies]
   const name=unique(label)
-  const direct=object && directView({p,init,result,root,ids,name,source,helper})
+  const inputs=[...fn.params,...(showParams(object && result)??[])].filter(x=>x.type!=='AssignmentPattern'&&x.type!=='RestElement').map(source)
+  const names=wire(name,ids)
+  const direct=object && directView({p,init,result,root,ids,names,name,source,helper})
   if (direct) {
     try {
       parse(direct,{sourceType:'module',plugins:['jsx']})
-      return {name,line,source:label,dependencies:ids,replacements,losses,kind:'direct',jsx:direct}
+      return {name,line,source:label,dependencies:ids,inputs,replacements,losses,kind:'direct',jsx:direct}
     } catch { /* Keep separate scopes when local bindings collide. */ }
   }
-  const jsx='function build'+name+'('+helper+', {'+ids.join(', ')+'}, nativePortArgs) {\n'+
-    (fn.id?source(fn):'const '+label+' = '+source(fn)+';')+'\nreturn '+label+'(...nativePortArgs)\n}\n'+
+  const jsx='function build'+name+'('+helper+', {'+names.join(', ')+'}, viewArgs) {\n'+
+    (fn.id?source(fn):'const '+label+' = '+source(fn)+';')+'\nreturn '+label+'(...viewArgs)\n}\n'+
     'export function '+name+'(props) { return useFactory(build'+name+',props) }'
   try {parse(jsx,{sourceType:'module'})} catch {return {line,reason:'factory binding conflict'}}
-  return {name,line,source:label,dependencies:ids,replacements,losses,kind:'runtime',jsx}
+  return {name,line,source:label,dependencies:ids,inputs,replacements,losses,kind:'runtime',jsx}
 }
 
-export function components(code, helper, runtime='./runtime.js',prefix='') {
+const showParams=object=>{
+  const method=object && object.properties.find(x=>x.key && keyOf(x)==='show')
+  return (method?.value??method)?.params
+}
+
+// `linked` maps each view to the helpers it can take from ./helpers. Callers can still override them.
+export function components(code, helper, runtime='./runtime.js',prefix='',{linked}={}) {
+  const helpersName=/\bhelpers\b/.test(code)?'linkedHelpers':'helpers'
+  const wire=(view,ids)=>ids.map(id=>linked?.get(view)?.includes(id) ? id+'='+helpersName+'.'+id : id)
   const tree=parse(code,{sourceType:'module',plugins:['jsx']})
   const source=n=>code.slice(n.start,n.end)
-  const replacements=[],converted=[],skipped=[],factories=[],factorySkips=[],empty=[],bodies=[],losses=[]
+  const replacements=[],converted=[],skipped=[],factories=[],factorySkips=[],empty=[],viewBodies=[],pieceBodies=[],losses=[]
   const unique=namesForModule(prefix)
   const inline=new Set(),owned=new Set(),seen=new Map()
   const reused=[]
-  let needsElements=false
   function emit(node,path,extra,group,meta){
     const inputs={}
     const expr=draft(node,helper,source,inputs,inline)
@@ -145,21 +154,21 @@ export function components(code, helper, runtime='./runtime.js',prefix='') {
     const name=unique(elementLabel(path,node),extra)
     seen.set(expr,name)
     const params=Object.keys(inputs).length?'props':''
-    needsElements=true
-    bodies.push('export function '+name+'('+params+') { return '+'display('+expr+') }')
+    pieceBodies.push('export function '+name+'('+params+') { return '+'display('+expr+') }')
     group.push({...meta,name,inputs})
   }
   babel.default(tree,{
     'FunctionDeclaration|ArrowFunctionExpression|FunctionExpression'(p) {
       if (p.findParent(q=>owned.has(q.node)))return
-      const f=factory(p,helper,source,unique)
+      const f=factory(p,helper,source,unique,wire)
       if (!f) return
       if (f.reason) { factorySkips.push(f);return }
       const {jsx,losses:lost,...meta}=f
       losses.push(...lost)
       owned.add(p.node)
-      factories.push(meta)
-      bodies.push(jsx)
+      const links=linked?.get(meta.name)??[]
+      factories.push(linked ? {...meta,linked:links,required:meta.dependencies.filter(id=>!links.includes(id))} : meta)
+      viewBodies.push(jsx)
     },
     CallExpression(p) {
       const n=p.node
@@ -188,15 +197,22 @@ export function components(code, helper, runtime='./runtime.js',prefix='') {
       if (!covered) emit(n,p,'',converted,{line,updates})
     }
   })
-  const imports=[]
-  if(factories.some(f=>f.kind==='direct'))imports.push("import {View} from 'react-native'")
-  const helpers=[]
-  if(needsElements)helpers.push('element')
-  if(needsElements || factories.some(f=>f.kind==='direct'))helpers.push('display')
-  if(factories.some(f=>f.kind==='runtime'))helpers.push('useFactory')
-  if(helpers.length)imports.push('import {'+helpers.join(',')+'} from '+JSON.stringify(runtime))
-  const output=imports.join('\n')+'\n\n'+bodies.join('\n\n')+'\n'
-  parse(output,{sourceType:'module',plugins:['jsx']})
-  return {output,losses,reused,replacements,converted,skipped,empty,factories,factorySkips}
+  const isDirect=factories.some(f=>f.kind==='direct')
+  const usesHelpers=factories.some(f=>linked?.get(f.name)?.length)
+  function moduleOf(views,pieces) {
+    if (!views.length && !pieces.length) return ''
+    const lines=[]
+    const names=[]
+    if(pieces.length)names.push('element')
+    if(pieces.length || (views.length && isDirect))names.push('display')
+    if(views.length && factories.some(f=>f.kind==='runtime'))names.push('useFactory')
+    if(views.length && isDirect)lines.push("import {View} from 'react-native'")
+    lines.push('import {'+names.join(',')+'} from '+JSON.stringify(runtime))
+    if(views.length && usesHelpers)lines.push('import * as '+helpersName+" from './helpers'")
+    const text=lines.join('\n')+'\n\n'+[...views,...pieces].join('\n\n')+'\n'
+    parse(text,{sourceType:'module',plugins:['jsx']})
+    return text
+  }
+  return {output:moduleOf(viewBodies,pieceBodies),viewCode:moduleOf(viewBodies,[]),pieceCode:moduleOf([],pieceBodies),
+    losses,reused,replacements,converted,skipped,empty,factories,factorySkips}
 }
-

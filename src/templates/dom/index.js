@@ -458,7 +458,12 @@ function pageContext() {
   const html = compute(new Node('html', {}, []), start)
   const below = { font: { ...start.font, ...pick(html.style, INHERITED) }, vars: html.vars }
   const body = compute(new Node('body', {}, []), below)
-  return { font: { ...below.font, ...pick(body.style, INHERITED) }, vars: body.vars }
+  const background = html.style.backgroundColor ?? body.style.backgroundColor
+  return { font: { ...below.font, ...pick(body.style, INHERITED) }, vars: body.vars, background }
+}
+export function pageColors() {
+  const { font, background } = pageContext()
+  return { background, color: font.color }
 }
 function contextOf({ style, vars }, context) {
   return { font: { ...context.font, ...pick(style, INHERITED) }, vars }
@@ -858,7 +863,7 @@ function show(value, key, context, place = {}) {
   if (React.isValidElement(value)) return value.key == null ? React.cloneElement(value, { key }) : value
   if (typeof value !== 'object')
     return place.isText ? String(value) : textRun([value], key, context)
-  if (!isNode(value)) throw new Error('Provide a React element or NativePort node')
+  if (!isNode(value)) throw new Error('Expected text, a React element or a node from element()')
   const node = value
   if (node.hidden) return null
   const computed = compute(node, context)

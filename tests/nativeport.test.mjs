@@ -1,4 +1,7 @@
-import { run } from '../src/run.js'
+import { convert, diff } from '../src/run.js'
+import { layoutFor, importPath } from '../src/layout.js'
+import { findHelper } from '../src/helper.js'
+import { serveFolder, siteFolder } from '../src/preview.js'
 import test from 'node:test'
 import { act } from 'react'
 import assert from 'node:assert/strict'
@@ -211,12 +214,15 @@ test('links named imports and skips browser-only declarations in mixed files', (
   for (const [name, code] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), code)
   const report = analyze(dir).files
   report['page.js'].elements = components(files['page.js'], 'h')
-  const { modules, screens } = linkViews(dir, report, 'h')
+  const { modules } = linkViews(dir, report, 'h', layoutFor(report).places)
   const view = report['page.js'].elements.factories[0]
   assert.deepEqual(view.linked, ['title'])
   assert.deepEqual(view.required, ['bad'])
   assert.doesNotMatch(modules['model.js'], /document/)
-  assert.match(screens['page.js.jsx'], /linked/)
+  const linked = new Map([[view.name, view.linked]])
+  const { viewCode } = components(files['page.js'], 'h', '@/dom', '', { linked })
+  assert.match(viewCode, /title=helpers\.title,bad/)
+  assert.match(viewCode, /from '\.\/helpers'/)
 })
 test('theme tokens, font shorthand, grid and SVG descendants', () => {
   const sources = {
@@ -250,95 +256,6 @@ test('native form submission, dialog dismissal and decimal keyboard', () => {
   view.fire('Modal', 'onRequestClose')
   assert.ok(saved && closed)
   view.close()
-})
-import { exportExpo } from '../src/expo.js'
-test('Expo export follows static imports and protects existing output', (t) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nativeport-expo-'))
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
-  const entry = path.join(root, 'App.jsx'),
-    out = path.join(root, 'output')
-  fs.writeFileSync(entry, "export {default} from 'native-output/screen.jsx'")
-  fs.writeFileSync(
-    path.join(root, 'screen.jsx'),
-    "import './state.js'; export default function Screen(){return null}",
-  )
-  fs.writeFileSync(path.join(root, 'state.js'), 'export const value = 1')
-  exportExpo(root, out, entry)
-  assert.match(
-    fs.readFileSync(path.join(out, 'src/App.jsx'), 'utf8'),
-    /\.\.\/generated\/screen.jsx/,
-  )
-  assert.deepEqual(fs.readdirSync(path.join(out, 'generated')).sort(), ['screen.jsx', 'state.js'])
-  assert.throws(() => exportExpo(root, out, entry), { code: 'EEXIST' })
-  for (const code of ["import 'other'", "import('./state.js')", "require('./state.js')"]) {
-    fs.writeFileSync(entry, code)
-    assert.throws(
-      () => exportExpo(root, out + '2', entry),
-      /Unsupported Expo dependency|Use static imports/,
-    )
-    assert.ok(!fs.existsSync(out + '2'))
-  }
-})
-test('bundled demo exports a linked view with runnable sample props', async (t) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nativeport-demo-'))
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
-  const out = path.join(root, 'gallery')
-  await run(['batch', 'examples/hello/web', out, 'el', 'examples/hello/samples.js'])
-  const { views } = JSON.parse(fs.readFileSync(path.join(out, 'batch.json')))
-  assert.equal(views.length, 1)
-  const [view] = views
-  assert.deepEqual(view.linked, ['greeting'])
-  assert.deepEqual(view.required, [])
-  const { default: samples } = await import('../examples/hello/samples.js')
-  const { greeting } = await import('../examples/hello/web/message.js')
-  const read = (file) => fs.readFileSync(path.join(out, 'expo/generated/drafts', file), 'utf8')
-  const component = loadDraft(read('home.js.jsx'), '', { runtime: read('runtime.js') })[view.name]
-  const result = mount(component, { ...samples[view.id], dependencies: { greeting } })
-  assert.match(result.json(), /Hello, Ada!/)
-  result.close()
-})
-import { inventory, batch } from '../src/batch/build.js'
-test('batch keeps same-named components distinct and exports each source once', (t) => {
-  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'nativeport-batch-'))
-  t.after(() => fs.rmSync(out, { recursive: true, force: true }))
-  fs.mkdirSync(path.join(out, 'screens'))
-  const files = { 'core.js': {} }
-  for (const name of ['one.js', 'two.js']) {
-    files[name] = {
-      elements: { factories: [{ name: 'Heading', line: 2, linked: [], required: ['title'] }] },
-    }
-    fs.writeFileSync(
-      path.join(out, 'screens', name + '.jsx'),
-      'export function Heading(){return null}',
-    )
-  }
-  batch(out, { files })
-  const read = (file) => fs.readFileSync(path.join(out, file), 'utf8')
-  const { modules, views } = JSON.parse(read('batch.json'))
-  assert.equal(modules, 2)
-  assert.deepEqual(
-    views.map((v) => v.id),
-    ['one.js#Heading', 'two.js#Heading'],
-  )
-  assert.match(read('expo/src/views.js'), /Heading as Screen1/)
-  assert.equal(JSON.parse(read('expo/app.json')).expo.android.package, 'dev.nativeport.batch')
-  assert.equal(read('expo/src/samples.js').trim(), 'export default {}')
-  assert.throws(() => batch(out, { files }), { code: 'EEXIST' })
-})
-test('batch lists only view factories and retains manual work', () => {
-  assert.deepEqual(inventory({ files: { 'leaf.js': { elements: { factories: [] } } } }), [])
-  const original = {
-    files: {
-      'weight.js': {
-        elements: { factories: [{ name: 'WeightOverview', required: ['findingLink'] }] },
-      },
-    },
-    summary: { factories: 1, required: 1 },
-  }
-  const list = inventory(original)
-  assert.equal(list.length, original.summary.factories)
-  assert.equal(list.flatMap((v) => v.required).length, original.summary.required)
-  assert.deepEqual(list.find((v) => v.name === 'WeightOverview').required, ['findingLink'])
 })
 test('runtime respects dynamic hidden flags and lays table cells out in rows', () => {
   const { Example } = loadDraft(`
@@ -509,28 +426,148 @@ test('links mutually recursive helpers and changing module state', (t) => {
   fs.writeFileSync(path.join(dir, 'page.js'), code)
   const files = analyze(dir).files
   files['page.js'].elements = components(code, 'h')
-  const { modules } = linkViews(dir, files, 'h')
+  const { modules } = linkViews(dir, files, 'h', layoutFor(files).places)
   assert.deepEqual(files['page.js'].elements.factories[0].required, [])
   assert.match(modules['page.js'], /export let open/)
 })
-test('expo without an entry exports a gallery and copies native fonts', async (t) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nativeport-gallery-'))
+
+// Copies a sample web project so that a test can change it.
+function workspace(t, example) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nativeport-app-'))
   t.after(() => fs.rmSync(root, { recursive: true, force: true }))
-  fs.cpSync('examples/hello/web', path.join(root, 'web'), { recursive: true })
-  fs.writeFileSync(path.join(root, 'web/a.ttf'), 'font')
-  fs.appendFileSync(path.join(root, 'web/style.css'), '@font-face{font-family:"A";src:url(a.ttf)}@font-face{font-family:B;src:url(b.woff2)}')
-  await run(['convert', path.join(root, 'web'), path.join(root, 'out'), 'el'])
-  await run(['expo', path.join(root, 'out'), path.join(root, 'app')])
-  assert.match(fs.readFileSync(path.join(root, 'app/src/fonts.js'), 'utf8'), /"A": require/)
-  assert.ok(fs.existsSync(path.join(root, 'app/assets/fonts/a.ttf')))
-  assert.match(fs.readFileSync(path.join(root, 'app/src/views.js'), 'utf8'), /HomeWelcome/)
-  assert.match(fs.readFileSync(path.join(root, 'out/review.md'), 'utf8'), /@font-face B needs a local TTF/)
+  const web = path.join(root, 'web')
+  fs.cpSync(path.join('examples', example, 'web'), web, { recursive: true })
+  const app = path.join(root, 'my-app')
+  const inApp = (file) => path.join(app, file)
+  const read = (file) => fs.readFileSync(inApp(file), 'utf8')
+  return { root, web, app, inApp, read }
+}
+const filesIn = (dir) =>
+  fs
+    .readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile())
+    .map((e) => path.relative(dir, path.join(e.parentPath, e.name)).replaceAll('\\', '/'))
+
+test('convert creates an Expo Router project with TypeScript names and @ imports', async (t) => {
+  const { web, app, read } = workspace(t, 'hello')
+  fs.writeFileSync(path.join(web, 'a.ttf'), 'font')
+  fs.appendFileSync(path.join(web, 'style.css'), '@font-face{font-family:"A";src:url(a.ttf)}@font-face{font-family:B;src:url(b.woff2)}')
+  fs.mkdirSync(path.join(web, 'tests'))
+  fs.writeFileSync(path.join(web, 'tests/message.test.mjs'), "import test from 'node:test'\nimport {greeting} from '../message.js'\ntest('x',()=>greeting('a'))")
+  await convert(web, app, { samples: 'examples/hello/samples.ts' })
+  const files = filesIn(app)
+  for (const name of ['src/app/_layout.tsx', 'src/app/home.tsx', 'src/screens/home/index.tsx', 'src/screens/home/helpers.ts', 'src/utils/message.ts', 'src/dom/index.ts', 'src/theme.ts', 'assets/fonts/a.ttf', 'docs/conversion.md', 'tsconfig.json'])
+    assert.ok(files.includes(name), name)
+  assert.deepEqual(files.filter((f) => /\.jsx?$/.test(f)), [])
+  assert.deepEqual(files.filter((f) => /nativeport|generated|draft|binding/i.test(f)), [])
+  assert.doesNotMatch(files.map((f) => read(f)).join(''), /nativeport/i)
+  assert.match(read('src/screens/home/helpers.ts'), /from '@\/utils\/message'/)
+  assert.match(read('tests/message.test.mjs'), /'\.\.\/src\/utils\/message\.ts'/)
+  assert.match(read('src/fonts.ts'), /A: require\('\.\.\/assets\/fonts\/a\.ttf'\)/)
+  assert.match(read('src/samples.ts'), /showArgs: \['Ada'\]/)
+  assert.match(read('docs/conversion.md'), /@font-face B needs a local TTF/)
+  assert.equal(JSON.parse(read('package.json')).main, 'expo-router/entry')
 })
-test('the tool contains no code from a particular app', () => {
-  const read = (dir) =>
-    fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
-      const file = path.join(dir, e.name)
-      return e.isDirectory() ? read(file) : [fs.readFileSync(file, 'utf8')]
-    })
-  assert.doesNotMatch([...read('src'), ...read('examples')].join(''), /anemoly|satoshi|weightpage/i)
+test('converting again updates the app and never overwrites edits', async (t) => {
+  const { web, app, inApp, read } = workspace(t, 'hello')
+  await convert(web, app)
+  const again = await convert(web, app)
+  assert.deepEqual([again.plan.add, again.plan.update, again.plan.conflict], [[], [], []])
+  // Git may check files out with Windows line endings. That is not an edit.
+  fs.writeFileSync(inApp('src/theme.ts'), read('src/theme.ts').replaceAll('\n', '\r\n'))
+  fs.writeFileSync(inApp('src/app/index.tsx'), 'my home')
+  fs.writeFileSync(inApp('src/screens/home/index.tsx'), 'my screen')
+  fs.writeFileSync(inApp('src/mine.ts'), 'mine')
+  assert.deepEqual((await diff(web, app)).conflict, [])
+
+  const source = path.join(web, 'home.js')
+  fs.writeFileSync(source, fs.readFileSync(source, 'utf8').replace("'h2'", "'h3'"))
+  fs.appendFileSync(path.join(web, 'style.css'), '.title{margin:1px}')
+  fs.writeFileSync(path.join(web, 'extra.js'), 'export const extra = 1')
+  const planned = await diff(web, app)
+  assert.deepEqual(planned.add, ['src/utils/extra.ts'])
+  assert.deepEqual(planned.conflict, ['src/screens/home/index.tsx'])
+  assert.ok(planned.update.includes('src/theme.ts'))
+  assert.ok(!fs.existsSync(inApp('src/utils/extra.ts')), 'diff must not write')
+
+  await convert(web, app)
+  assert.equal(read('src/screens/home/index.tsx'), 'my screen')
+  assert.equal(read('src/app/index.tsx'), 'my home')
+  assert.equal((await diff(web, app)).conflict.length, 1, 'the conflict stays until it is resolved')
+  fs.rmSync(path.join(web, 'extra.js'))
+  fs.rmSync(inApp('src/screens/home/index.tsx'))
+  await convert(web, app)
+  assert.ok(!fs.existsSync(inApp('src/utils/extra.ts')))
+  assert.match(read('src/screens/home/index.tsx'), /h3/)
+  assert.equal(read('src/mine.ts'), 'mine')
+})
+test('a source file with a mistake leaves the app unchanged', async (t) => {
+  const { web, app, inApp, read } = workspace(t, 'hello')
+  await convert(web, app)
+  const before = read('docs/conversion.json')
+  fs.writeFileSync(path.join(web, 'home.js'), 'export const broken = {')
+  await assert.rejects(convert(web, app), /home\.js/)
+  assert.ok(fs.existsSync(inApp('src/screens/home/index.tsx')))
+  assert.equal(read('docs/conversion.json'), before)
+})
+test('a new app skips unreadable files and can still be updated', async (t) => {
+  const { web, app } = workspace(t, 'hello')
+  fs.writeFileSync(path.join(web, 'old.js'), 'export const broken = {')
+  await convert(web, app)
+  assert.deepEqual((await convert(web, app)).plan.remove, [])
+})
+test('convert refuses folders it did not create and folders inside the source', async (t) => {
+  const { web, app } = workspace(t, 'hello')
+  fs.mkdirSync(app)
+  fs.writeFileSync(path.join(app, 'notes.txt'), 'keep')
+  await assert.rejects(convert(web, app), /did not create/)
+  assert.deepEqual(fs.readdirSync(app), ['notes.txt'])
+  await assert.rejects(convert(web, path.join(web, 'app')), /outside the source/)
+})
+test('layout sorts modules into screens, components and utils without collisions', () => {
+  const view = { factories: [{}], converted: [], replacements: [] }
+  const files = {
+    'app/weightpage.js': { imports: ['app/ui.js', 'app/weight.js'], elements: view },
+    'app/weight.js': { imports: [], elements: view },
+    'app/ui.js': { imports: [], elements: { ...view, converted: [{}] } },
+    'app/units.js': { imports: [], candidate: true },
+    'app/index.js': { imports: ['app/weightpage.js'], elements: view },
+    'app/pages/weight.js': { imports: ['app/units.js'], elements: view },
+    'tests/units.test.mjs': { imports: ['app/units.js'], test: true },
+  }
+  const { places, testPlace } = layoutFor(files)
+  const at = (file) => places.get(file).folder ?? places.get(file).helpers
+  assert.equal(at('app/weightpage.js'), 'src/screens/weight')
+  assert.equal(at('app/pages/weight.js'), 'src/screens/weight-2')
+  assert.equal(at('app/weight.js'), 'src/components/weight')
+  assert.equal(places.get('app/ui.js').pieces, 'src/components/ui/pieces.tsx')
+  assert.equal(at('app/units.js'), 'src/utils/units.ts')
+  assert.equal(at('app/index.js'), 'src/screens/home')
+  assert.equal(testPlace('tests/units.test.mjs'), 'tests/units.test.mjs')
+  assert.equal(importPath('src/utils/a.ts', 'src/utils/b.ts'), './b.ts')
+  assert.equal(importPath('src/screens/a/index.tsx', 'src/components/b/index.tsx'), '@/components/b')
+})
+test('finds the element helper and asks when two are equally likely', (t) => {
+  const find = (entries) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nativeport-helper-'))
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+    for (const [name, code] of Object.entries(entries)) fs.writeFileSync(path.join(dir, name), code)
+    return findHelper(dir, analyze(dir).files)
+  }
+  const make = (name) => `export const ${name}=(tag,props)=>{const n=document.createElement(tag);return n};`
+  const uses = "byId('main');byId('form');byId('nav');make('div',{});make('p',{})"
+  assert.equal(find({ 'a.js': make('make'), 'b.js': uses }).name, 'make')
+  assert.equal(find({ 'a.js': make('one') + make('two') + "one('p',{});two('p',{})" }).name, undefined)
+})
+test('preview serves the site folder and nothing outside it', async (t) => {
+  const { web, root } = workspace(t, 'hello')
+  fs.mkdirSync(path.join(web, 'public'))
+  fs.writeFileSync(path.join(web, 'public/index.html'), 'original')
+  fs.writeFileSync(path.join(web, 'public/.env'), 'secret')
+  fs.writeFileSync(path.join(root, 'private.txt'), 'private')
+  const { server, url } = await serveFolder(siteFolder(web))
+  t.after(() => server.close())
+  const get = async (p) => (await fetch(url + p)).status
+  assert.equal(await (await fetch(url + '/')).text(), 'original')
+  assert.deepEqual(await Promise.all(['/.env', '/..%2f..%2fprivate.txt', '/none'].map(get)), [404, 404, 404])
 })

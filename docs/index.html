@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       name="description"
-      content="NativePort developer guide. Convert JavaScript DOM helpers to React Native views, review dependencies and test an Expo gallery."
+      content="NativePort guide. Convert a JavaScript web project into an Expo app, compare the two and keep the app up to date."
     />
     <title>NativePort · Developer guide</title>
     <link rel="stylesheet" href="./style.css" />
@@ -32,91 +32,175 @@
     </header>
     <div class="layout">
       <nav aria-label="Guide">
-        <strong>Get started</strong> <a href="#start">Quick start</a><a href="#commands">Commands</a
-        ><a href="#input">Supported input</a>
-        <strong>Build &amp; review</strong>
-        <a href="#output">Read the reports</a><a href="#samples">Sample props</a
-        ><a href="#expo">Custom Expo entry</a><a href="#android">Android checks</a>
+        <strong>Get started</strong> <a href="#start">Quick start</a
+        ><a href="#commands">Commands</a><a href="#input">What converts</a>
+        <strong>Work on the app</strong>
+        <a href="#output">What you get</a><a href="#update">Update the app</a
+        ><a href="#samples">Sample data</a><a href="#finish">Finish a screen</a>
         <strong>Reference</strong><a href="#trouble">Troubleshooting</a
         ><a href="#develop">Development</a>
       </nav>
       <main id="main">
         <section id="start">
-          <div class="eyebrow">01 / Quick start</div>
-          <h1>From DOM helpers to React Native</h1>
+          <div class="eyebrow">Quick start</div>
+          <h1>From a web project to an Expo app</h1>
           <p class="lead">
-            Generate a component, trace its dependencies and open it in Expo. The included demo runs
-            locally with Node.js 22.18+ and npm.
+            One command converts the whole project. Run it again when the web
+            project changes, and it updates the same app without overwriting
+            your edits.
+          </p>
+          <p>
+            You need Node.js 22.18 or later. Install NativePort once, from its
+            own folder.
           </p>
           <pre><code>npm ci
-npm test
-npm run demo</code></pre>
+npm link</code></pre>
+          <p>Then convert your web project, from any folder.</p>
+          <pre><code>nativeport convert my-web my-app
+cd my-app
+npm install
+npm start</code></pre>
           <p>
-            From your clone, open <code>output/review.md</code>. The demo links one helper and
-            produces a view named <code>HomeWelcome</code>.
+            Replace <code>my-web</code> with your project folder and
+            <code>my-app</code> with a new folder outside it.
           </p>
           <div class="preview">
             <div>
-              <small>Source · home.js</small
+              <small>Web · home.js</small
               ><code
                 >element.replaceChildren(<br />
                 el('h2', {}, greeting(name))<br />)</code
               >
             </div>
-            <div><small>Expected sample</small><b>Hello, Ada!</b></div>
+            <div><small>App · src/screens/home</small><b>Hello, Ada!</b></div>
           </div>
-          <p>Run the preview in a compatible Expo client or development build.</p>
-          <pre><code>cd output/expo
-npm install
-npm start</code></pre>
-          <aside>
-            Choose a fresh output path for every conversion. It must sit outside the source tree,
-            and its parent folder must exist.
-          </aside>
+          <p>
+            To try this example, run <code>npm run demo</code> in the NativePort
+            folder and open the app in <code>output</code>.
+          </p>
         </section>
         <section id="commands">
           <h2>Commands</h2>
-          <p>To use this checkout globally, run <code>npm link</code> once from the NativePort root after <code>npm ci</code>. Keep the checkout in place. From your web project, try the following commands.</p>
-          <pre><code>nativeport --version
-nativeport analyze . ../nativeport-audit</code></pre>
-          <p>Use <code>npm unlink -g nativeport</code> to remove the link. The examples below also work without linking.</p>
           <p>
-            Run these from the NativePort root. Replace <code>../web</code> with your source folder.
-            Use <code>node cli.js --help</code> for the short form.
+            <code>SOURCE</code> is your web project. <code>APP</code> is the
+            Expo app folder. Only <code>convert</code> and
+            <code>preview</code> write to the app, and nothing changes your web
+            project.
           </p>
-          <h3>Analyze</h3>
-          <pre><code>node cli.js analyze ../web audit</code></pre>
+          <h3 id="check">check</h3>
+          <pre><code>nativeport check SOURCE
+nativeport check SOURCE check.md</code></pre>
+          <dl>
+            <dt>What it is</dt>
+            <dd>
+              A report on your web project. It counts the modules that work
+              without a browser. Add a file name to save the full list with
+              reasons.
+            </dd>
+            <dt>What it is for</dt>
+            <dd>Estimating the work before you convert. It is optional.</dd>
+          </dl>
+
+          <h3 id="convert">convert</h3>
+          <pre><code>nativeport convert SOURCE APP</code></pre>
+          <dl>
+            <dt>What it is</dt>
+            <dd>
+              The converter. The first run creates a complete Expo project.
+              Later runs update it.
+            </dd>
+            <dt>What it is for</dt>
+            <dd>
+              Creating the app, and bringing in changes after you edit the web
+              project.
+            </dd>
+          </dl>
           <p>
-            Find browser globals, missing imports and modules blocked by dependencies. Start here
-            when estimating manual work.
+            Add <code>--watch</code> to keep it running and update the app on
+            every save.
           </p>
-          <h3>Convert</h3>
-          <pre><code>node cli.js convert ../web converted el</code></pre>
+          <h3 id="diff">diff</h3>
+          <pre><code>nativeport diff SOURCE APP</code></pre>
+          <dl>
+            <dt>What it is</dt>
+            <dd>
+              A dry run of <code>convert</code>. It lists the files that would
+              be added, updated or removed, and writes nothing.
+            </dd>
+            <dt>What it is for</dt>
+            <dd>
+              Checking what an update would do, and which of your edits conflict
+              with it.
+            </dd>
+          </dl>
+
+          <h3 id="preview">preview</h3>
+          <pre><code>nativeport preview SOURCE APP</code></pre>
+          <dl>
+            <dt>What it is</dt>
+            <dd>
+              A browser page with the original site on the left and the
+              converted app on the right. It runs <code>convert</code> first,
+              and again on every save.
+            </dd>
+            <dt>What it is for</dt>
+            <dd>
+              Comparing how the two look and behave. Run
+              <code>npm install</code> in the app once before you use it.
+            </dd>
+          </dl>
           <p>
-            Replace <code>el</code> with your element helper. Omit it to copy only candidate modules
-            and generate reports.
+            The <b>Screen</b> menu changes the converted app only. Move to the
+            matching page in the original yourself. The original runs at a new
+            address, so it starts without your saved data. Press Ctrl+C to stop.
           </p>
-          <h3>Batch</h3>
-          <pre><code>node cli.js batch examples/hello/web gallery el examples/hello/samples.js</code></pre>
+          <h3>Options</h3>
+          <dl>
+            <dt>--helper NAME</dt>
+            <dd>
+              The function that builds elements. Needed only if NativePort can't
+              tell which one it is.
+            </dd>
+            <dt>--samples FILE</dt>
+            <dd>
+              Fills the preview screens with <a href="#samples">sample data</a>.
+            </dd>
+            <dt>--name NAME</dt>
+            <dd>
+              The app name. Without it, NativePort uses the source package name
+              or the app folder.
+            </dd>
+            <dt>--url ADDRESS</dt>
+            <dd>
+              For <code>preview</code>. Shows a site you already run, when the
+              source has no <code>index.html</code>.
+            </dd>
+            <dt>--no-open</dt>
+            <dd>
+              For <code>preview</code>. Prints the address without opening a
+              browser.
+            </dd>
+          </dl>
           <p>
-            Convert and export all discovered view factories to a single Expo gallery. A factory can
-            represent a screen or part of one. Without the optional sample file, the gallery lists
-            entries needing inputs.
+            The first three work with <code>convert</code>,
+            <code>diff</code> and <code>preview</code>. The helper and name are
+            remembered after the first run.
           </p>
-          <h3>Expo</h3>
-          <pre><code>node cli.js expo converted mobile ./preview/App.jsx</code></pre>
-          <p>
-            Use your own entry to control navigation and real data. Omitting the entry exports
-            a gallery of every converted view.
-          </p>
+          <aside>
+            Used an earlier version? <code>batch</code> is now
+            <code>convert</code> and <code>analyze</code> is now
+            <code>check</code>. Both old names still work. <code>expo</code> is
+            gone because <code>convert</code> creates the complete app. Older
+            output folders can't be updated, so convert into a new one.
+          </aside>
         </section>
         <section id="input">
-          <h2>Supported input</h2>
+          <h2>What converts</h2>
           <p>
-            NativePort scans JavaScript ES modules with explicit relative imports. It checks
-            <code>.js</code>, <code>.mjs</code> and <code>.jsx</code> files. JSX syntax triggers
-            review for direct reuse. Dependencies, hidden folders, symlinks and common build folders
-            are skipped.
+            NativePort reads JavaScript modules that build their interface
+            through a helper called like
+            <code>el(tag, props, ...children)</code>. The helper can have any
+            name.
           </p>
           <pre><code>import { greeting } from './message.js'
 
@@ -131,164 +215,213 @@ export function welcome() {
     },
   }
 }</code></pre>
+          <ul>
+            <li>
+              Views become React Native components. Calls such as
+              <code>append</code>, <code>classList</code> and
+              <code>querySelector</code> keep working.
+            </li>
+            <li>
+              Clicks, typing, form submission, dialogs, lists, tables and
+              selects use native controls.
+            </li>
+            <li>
+              CSS keeps its order, inheritance, light and dark themes and width
+              queries.
+            </li>
+            <li>
+              Links such as <code>#/weight</code> or
+              <code>weight.html</code> open the screen with that name.
+            </li>
+            <li>
+              Modules that don't use the browser are copied with their imports
+              updated.
+            </li>
+          </ul>
           <p>
-            The converter recognizes named calls shaped like
-            <code>el(tag, props, ...children)</code>. It supports nested calls, simple events,
-            synchronous updates, selected CSS rules and SVG helpers. Straightforward views become
-            JSX. Mutable views use a React rendering runtime.
-          </p>
-          <p>
-            Review async operations, browser event propagation, storage, media queries and complex
-            selectors manually. TypeScript source needs a separate conversion step.
+            Hover styles, animations, gradients, pseudo-elements, gestures,
+            canvas, video, browser storage and WOFF fonts need work by hand.
+            React, Vue, TypeScript and plain HTML projects are not converted.
           </p>
         </section>
         <section id="output">
-          <h2>Read the reports</h2>
+          <h2>What you get</h2>
           <dl>
-            <dt>review.md</dt>
-            <dd>Start with the dependency table. Look for required values and skipped elements.</dd>
-            <dt>report.json</dt>
+            <dt>src/app/</dt>
+            <dd>Expo Router routes. Each file is one screen address.</dd>
+            <dt>src/screens/</dt>
             <dd>
-              Inspect <code>files[file].elements.factories</code> for export names, source lines and
-              dependencies. Check <code>css.skipped</code> for omitted rules.
+              One folder for each screen. <code>index.tsx</code> has the views,
+              <code>pieces.tsx</code> the smaller parts and
+              <code>helpers.ts</code> the functions they use.
             </dd>
-            <dt>core/</dt>
+            <dt>src/components/</dt>
+            <dd>Interface parts that several screens share.</dd>
+            <dt>src/utils/</dt>
+            <dd>Plain logic. Its tests go to <code>tests/</code>.</dd>
+            <dt>src/dom/</dt>
             <dd>
-              Candidate modules copied with relative paths intact. Run their tests before relying on
-              them.
+              Lets converted views keep using calls such as <code>append</code>.
             </dd>
-            <dt>screens/</dt>
+            <dt>src/theme.ts</dt>
+            <dd>Styles from your CSS.</dd>
+            <dt>docs/conversion.md</dt>
             <dd>
-              Import these wrappers first. They combine <code>drafts/</code> with automatically
-              linked helpers from <code>bindings/</code>.
+              What still needs work by hand, with the source file and line. Read
+              this first.
             </dd>
-            <dt>batch.json</dt>
-            <dd>Stable source and export IDs for each gallery entry. Use them as sample keys.</dd>
-            <dt>expo/</dt>
-            <dd>The batch gallery project. Install its dependencies separately.</dd>
+            <dt>docs/conversion.json</dt>
+            <dd>
+              What NativePort wrote. Keep it, because updates depend on it.
+            </dd>
           </dl>
-          <aside>
-            Keep reports and generated apps local until reviewed. They can contain original source,
-            expressions and assets. Run only trusted inputs.
-          </aside>
-        </section>
-        <section id="samples">
-          <h2>Sample props</h2>
           <p>
-            Find the ID in <code>batch.json</code>. Export one object from your samples file with a
-            key for each view you want to render.
+            A module becomes a screen when its name ends in <code>page</code>,
+            <code>screen</code> or <code>view</code>, it sits in a folder such
+            as <code>pages</code>, or no other module imports it.
           </p>
-          <pre><code>export default {
-  'home.js#HomeWelcome': {
-    showArgs: ['Ada'],
-  },
-}</code></pre>
+        </section>
+        <section id="update">
+          <h2>Update the app</h2>
+          <p>Edit the web project, look at what would change, then apply it.</p>
+          <pre><code>nativeport diff my-web my-app
+nativeport convert my-web my-app</code></pre>
           <ul>
-            <li><code>args</code> initializes the view.</li>
-            <li><code>showArgs</code> supplies positional arguments to <code>show</code>.</li>
-            <li><code>dependencies</code> provides missing helpers or overrides linked values.</li>
+            <li>Files you haven't touched are updated.</li>
+            <li>
+              Files you edited are kept. If the new conversion differs, the file
+              is listed as a conflict.
+            </li>
+            <li>
+              Starting files you edited, such as routes,
+              <code>package.json</code> and <code>samples.ts</code>, are kept.
+            </li>
+            <li>Files you created are never touched.</li>
           </ul>
           <p>
-            Keep references stable until the underlying data changes. Rebuilding a runtime view
-            resets local closure state. Keep sample helpers in the same module or use
-            <code>native-output/</code> imports.
+            To take the new version of a conflicting file, delete yours and run
+            <code>convert</code> again. If a source file has a syntax error, the
+            app stays unchanged.
           </p>
         </section>
-        <section id="expo">
-          <h2>Custom Expo entry</h2>
+        <section id="samples">
+          <h2>Sample data</h2>
           <p>
-            Try this with the demo. From the repository root, save the following as
-            <code>preview/App.jsx</code>.
+            Many views need data before they can draw. Until then the preview
+            names what is missing. Add it to <code>src/samples.ts</code>, or
+            keep a file elsewhere and pass it with <code>--samples</code>.
           </p>
-          <pre><code>import { HomeWelcome } from 'native-output/screens/home.js.jsx'
+          <pre><code>import type { Sample } from '@/components/preview';
 
-export default function App() {
-  return &lt;HomeWelcome showArgs={['Ada']} /&gt;
-}</code></pre>
-          <pre><code>node cli.js expo output mobile ./preview/App.jsx
-cd mobile
-npm install
-npm run bundle</code></pre>
+const samples: Record&lt;string, Sample&gt; = {
+  'home.js#HomeWelcome': { showArgs: ['Ada'] },
+};</code></pre>
           <p>
-            The exporter follows static imports under the entry folder and rewrites
-            <code>native-output/</code> paths relative to the conversion. Include file extensions.
-            Dependencies are limited to those listed in <code>src/expo.js</code>. Handle assets,
-            dynamic imports and additional packages manually.
+            Each key is the source file and view name, as listed in
+            <code>docs/conversion.json</code>.
           </p>
-          <p>
-            The bundle step checks Android and iOS JavaScript builds. To install an APK, continue
-            with the gallery instructions below.
-          </p>
+          <ul>
+            <li><code>args</code> are the inputs of the original function.</li>
+            <li>
+              <code>showArgs</code> are the inputs of its
+              <code>show</code> method.
+            </li>
+            <li>
+              <code>dependencies</code> replaces helpers that need a browser.
+            </li>
+          </ul>
         </section>
-        <section id="android">
-          <h2>Android checks</h2>
+        <section id="finish">
+          <h2>Finish a screen</h2>
           <p>
-            Use a disposable x86_64 Android Studio emulator with JDK 17, the Android SDK and ADB
-            available. These PowerShell commands use the <code>gallery</code> folder from the batch
-            example. Start in the repository root.
+            Each route starts as a preview that lists the views in its module.
+            Replace it with the view you want and your real data.
           </p>
-          <pre><code>adb devices
-Push-Location gallery/expo
-npm install
-node node_modules/expo/bin/cli prebuild --platform android --no-install
-Set-Location android
-$env:NODE_ENV = 'production'
-.\gradlew.bat :app:assembleRelease -PreactNativeArchitectures=x86_64
-Pop-Location</code></pre>
+          <pre><code>import { HomeWelcome } from '@/screens/home';
+
+const input = ['Ada'];
+
+export default function HomeRoute() {
+  return &lt;HomeWelcome showArgs={input} /&gt;;
+}</code></pre>
           <p>
-            Replace the example serial with your emulator's serial. Use a fresh emulator without an
-            existing <code>dev.nativeport.batch</code> installation.
+            Keep the same input between renders until the data changes. A new
+            array rebuilds the view and resets its state. When you type a file,
+            remove its
+            <code>// @ts-nocheck</code> line.
           </p>
-          <pre><code>adb -s emulator-5554 install gallery/expo/android/app/build/outputs/apk/release/app-release.apk
-node src/batch/check.mjs gallery emulator-5554</code></pre>
+          <p>Then check the app and run it on a phone or emulator.</p>
+          <pre><code>npm run typecheck
+npm run bundle
+npm run android</code></pre>
           <p>
-            Open <code>gallery/android-results/index.html</code>. The checker captures visible
-            screens and verifies accessibility content. A rendered entry can still have layout or
-            interaction issues. Review the PNGs and test critical flows separately.
+            <code>npm run ios</code> needs a Mac. A clean conversion doesn't
+            prove that a screen looks or works the same, so try each one.
           </p>
         </section>
         <section id="trouble">
           <h2>Troubleshooting</h2>
           <details open>
-            <summary>Output already exists</summary>
+            <summary>
+              The app folder already has files that convert did not create
+            </summary>
             <p>
-              Use another directory name. Keep previous runs for comparison. For another demo, run
-              the batch command with a fresh target.
+              NativePort only updates apps it created. Choose a new folder. If
+              it was a NativePort app, restore its
+              <code>docs/conversion.json</code>.
             </p>
           </details>
           <details>
-            <summary>No generated views</summary>
+            <summary>Several functions look like the element helper</summary>
             <p>
-              Check the helper name, source file extensions and <code>factorySkips</code> in the
-              report. Leaf components alone do not create gallery entries.
+              Choose one from the list in the message, such as
+              <code>--helper el</code>.
             </p>
           </details>
           <details>
-            <summary>Needs fixture or missing adapters</summary>
+            <summary>No screens were created</summary>
             <p>
-              Match the exact case of the view ID. Add the required helpers to its
-              <code>dependencies</code> object. Regenerate the batch with your sample file.
+              Check the helper name at the top of
+              <code>docs/conversion.md</code>, then its list of views that were
+              not converted.
             </p>
           </details>
           <details>
-            <summary>Import outside project</summary>
+            <summary>A preview says it needs something</summary>
             <p>
-              Keep entry helpers inside the entry folder. Access converted files through
-              <code>native-output/</code> with explicit file extensions.
+              Add that input to <a href="#samples">src/samples.ts</a>. The key
+              must match the file and view name exactly.
+            </p>
+          </details>
+          <details>
+            <summary>The original side of the preview is empty</summary>
+            <p>
+              The source has no <code>index.html</code>, or needs its own
+              server. Start your site and pass its address with
+              <code>--url</code>. Sites that forbid being shown in a frame stay
+              empty.
+            </p>
+          </details>
+          <details>
+            <summary>Only one side of the preview changed</summary>
+            <p>
+              You edited that file in the app, so it was kept. Run
+              <code>diff</code> to see conflicts.
             </p>
           </details>
         </section>
         <section id="develop">
           <h2>Development</h2>
           <p>
-            Start at <code>src/run.js</code>. Analysis, component generation, styles, dependency
-            linking and Expo export each have a separate module. The native renderer lives in
-            <code>src/templates/</code>.
+            <code>cli.js</code> has the commands and help.
+            <code>src/run.js</code> runs them and
+            <code>src/project.js</code> builds the app in memory. Files copied
+            into apps live in <code>src/templates/</code>.
           </p>
           <p>
-            Add a regression case in <code>tests/nativeport.test.mjs</code>, run
-            <code>npm test</code>, then generate a fresh demo. Run
-            <code>npm run test:parity</code> to compare the sample app with its conversion in Chrome.
+            Add a regression case in <code>tests/nativeport.test.mjs</code> and
+            run <code>npm test</code>. Run <code>npm run test:parity</code> to
+            compare the sample app with its conversion in Chrome.
           </p>
           <a href="#start">Back to quick start ↑</a>
         </section>

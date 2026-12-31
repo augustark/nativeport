@@ -1,10 +1,10 @@
 {
   "name": "nativeport",
   "version": "1.0.0",
-  "description": "Analyze JavaScript projects and generate React Native drafts and Expo preview galleries.",
+  "description": "Converts a JavaScript web project into an Expo app.",
   "scripts": {
     "test": "node tests/nativeport.test.mjs",
-    "demo": "node cli.js batch examples/hello/web output el examples/hello/samples.js",
+    "demo": "node cli.js convert examples/hello/web output --samples examples/hello/samples.ts",
     "test:parity": "node tests/parity.mjs"
   },
   "type": "module",

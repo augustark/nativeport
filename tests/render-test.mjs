@@ -7,7 +7,7 @@ import commonjs from '@babel/plugin-transform-modules-commonjs'
 import fs from 'node:fs'
 import { stylesheets, styleModule } from '../src/styles.js'
 
-const template = (name) => fs.readFileSync(new URL('../src/templates/' + name, import.meta.url), 'utf8')
+const template = (name) => fs.readFileSync(new URL('../src/templates/dom/' + name, import.meta.url), 'utf8')
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -15,7 +15,7 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true
 export function loadDraft(
   code,
   css = '',
-  { runtime = template('runtime.js'), width = 390, scheme = 'light' } = {},
+  { runtime = template('index.js'), width = 390, scheme = 'light' } = {},
 ) {
   const modules = {
     'react/jsx-runtime': jsxRuntime,

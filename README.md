@@ -1,113 +1,184 @@
 # NativePort
 
-Turn JavaScript DOM helpers into reviewable React Native components and an Expo preview gallery. NativePort runs locally with Babel and PostCSS. Conversion requires no model or API key.
+Converts a JavaScript web project into an Expo app with TypeScript file names and Expo Router. Run it again when the web project changes and it updates the same app, keeping the files you edited. Everything runs on your computer, with no AI model or API key.
 
-[Quick start](#quick-start) · [Commands](#commands) · [Output](#reading-the-output) · [Examples](examples/hello) · [Documentation site](docs/index.html)
+[Quick start](#quick-start) · [Commands](#commands) · [What you get](#what-you-get) · [Updating](#updating-an-app) · [Documentation site](docs/index.html)
 
 ## Quick start
 
-Use Node.js 22.18 or later and npm. From the repository root, run
+You need Node.js 22.18 or later. Install NativePort once, from this folder:
 
 ```sh
 npm ci
-npm test
-npm run demo
+npm link
 ```
 
-Open `output/review.md`. The [demo](examples/hello/web/home.js) generates `HomeWelcome`, links `greeting` from another module, and supplies `Ada` through [sample props](examples/hello/samples.js). To see **Hello, Ada!** in Expo, run
+Then, from any folder, convert your web project into a new app folder:
 
 ```sh
-cd output/expo
+nativeport convert my-web my-app
+cd my-app
 npm install
 npm start
 ```
 
-Use a compatible Expo client or development build. Android Studio is only needed if you choose its emulator or local Android tooling. The generated app pins Expo 58 and React Native 0.88.1.
+One command converts the whole project. You don't convert files one by one.
 
-**Each run needs a new output directory** outside the source tree. Its parent must exist. To repeat the demo, use `node cli.js batch examples/hello/web output-2 el examples/hello/samples.js`.
+To try it on the included example, run `npm run demo` here and open the app in `output/`.
 
-## Use the local checkout globally
-
-After installing dependencies, run the following once in this repository.
-
-```sh
-npm link
-nativeport --version
-```
-
-From any project directory, run `nativeport analyze . ../nativeport-audit`. The link uses the current checkout, so edits take effect immediately. Keep the folder and its dependencies in place. To remove the command, run `npm unlink -g nativeport`.
+`npm link` points the `nativeport` command at this folder, so keep the folder in place. Remove the command with `npm unlink -g nativeport`. Without it, use `node cli.js` from this folder instead of `nativeport`.
 
 ## Commands
 
-Run `nativeport --help` for usage. Without a global link, use `node cli.js` from this repository in place of `nativeport`. Paths resolve from your working directory.
+`SOURCE` is your web project. `APP` is the Expo app folder to create or update. Only `convert` and `preview` write to the app.
 
-| Goal | Command |
+| Command | What it is | What it is for |
+| --- | --- | --- |
+| `nativeport check SOURCE` | A report on your web project | See how many modules already work without a browser, before you convert |
+| `nativeport convert SOURCE APP` | The converter | Create the app, and update it after the web project changes |
+| `nativeport diff SOURCE APP` | A dry run of `convert` | See which files would be added, updated or removed, and which of your edits conflict |
+| `nativeport preview SOURCE APP` | The original site and the app, side by side | Compare how they look and behave while you work |
+
+A typical project uses them in that order:
+
+```sh
+nativeport check my-web check.md          # optional: save the full list
+nativeport convert my-web my-app          # create the app
+cd my-app && npm install && cd ..         # needed once, before preview
+nativeport preview my-web my-app          # compare, and update on every save
+nativeport diff my-web my-app             # later: what would change?
+nativeport convert my-web my-app          # apply it
+```
+
+### Options
+
+| Option | Works with | Use it to |
+| --- | --- | --- |
+| `--helper NAME` | convert, diff, preview | Name the function that builds elements, if NativePort can't tell which one it is |
+| `--samples FILE` | convert, diff, preview | Fill the preview screens with [sample data](#sample-data) |
+| `--name NAME` | convert, diff, preview | Set the app name |
+| `--watch` | convert | Keep running and update the app on every save, without opening a preview |
+| `--url ADDRESS` | preview | Show a site you already run, when the source has no `index.html` |
+| `--no-open` | preview | Print the address without opening a browser |
+
+`nativeport COMMAND --help` explains one command. The helper and name are remembered after the first run.
+
+### If you used an earlier version
+
+| Before | Now |
 | --- | --- |
-| Inspect dependencies and browser APIs | `nativeport analyze ../web audit` |
-| Extract reusable modules only | `nativeport convert ../web core-run` |
-| Generate native drafts and linked views | `nativeport convert ../web converted el` |
-| Build a gallery with sample inputs | `nativeport batch ../web gallery el samples.js` |
-| Export your own Expo entry point | `nativeport expo converted mobile ./preview/App.jsx` |
+| `batch` | `convert`. The old name still works. |
+| `analyze` | `check`. The old name still works. It no longer creates a folder. |
+| `expo` | Removed. `convert` creates the complete app. |
+| A new output folder for each run | One app folder, updated in place |
 
-Replace `el` with your helper name. It should follow `el(tag, props, ...children)`. NativePort matches calls by name. Omitting the batch samples file creates a gallery that identifies missing inputs. Without an entry file, `expo` exports a gallery of every converted view.
+An output folder from an earlier version can't be updated. Convert into a new folder.
+
+## What you get
+
+```text
+my-app/
+  src/
+    app/          Routes. Each file is one screen address.
+    screens/      Converted screens, one folder each
+    components/   Interface parts that several screens share
+    utils/        Plain logic, copied with its imports updated
+    dom/          Lets converted views keep calls such as append and classList
+    theme.ts      Styles from your CSS
+    samples.ts    Sample data for the preview screens
+  assets/fonts/   Local TTF and OTF fonts
+  tests/          Your tests for the plain logic, when there are any
+  docs/
+    conversion.md     What still needs work by hand, with file and line
+    conversion.json   What NativePort wrote, so it can update safely
+```
+
+Inside a screen folder, `index.tsx` has the views, `pieces.tsx` the smaller parts and `helpers.ts` the functions they use. Imports use `@/`, which points to `src/`.
+
+A module becomes a screen when its name ends in `page`, `screen` or `view`, it sits in a folder such as `pages`, or no other module imports it.
+
+Converted files start with `// @ts-nocheck` because the web source has no types. Remove that line from a file once you type it.
+
+**The first version of each route is a preview.** It lists the views in that module so you can check them. To finish a screen, open its route in `src/app` and replace the preview with the view and your real data.
+
+## Updating an app
+
+Run `convert` again. For each file:
+
+| The file in your app | What happens |
+| --- | --- |
+| Unchanged since the last run | Updated |
+| Edited by you, and its new conversion is the same as before | Kept |
+| Edited by you, and its new conversion is different | Kept and listed as a conflict |
+| A starting file you edited, such as a route, `package.json` or `samples.ts` | Kept |
+| Created by you | Never touched |
+
+To take the new version of a conflicting file, delete yours and run `convert` again. If a source file has a syntax error, NativePort names it and leaves the app unchanged.
+
+Commit the app to Git before a large update, so you can review the result there too.
+
+## Sample data
+
+Many views need data before they can draw. Until then the preview says what is missing, such as "Needs entries. Add them in src/samples.ts."
+
+Edit `src/samples.ts` in the app, or keep a file elsewhere and pass it with `--samples`. Each key is the source file and view name, as listed in `docs/conversion.json`:
+
+```ts
+import type { Sample } from '@/components/preview';
+
+const samples: Record<string, Sample> = {
+  'home.js#HomeWelcome': { showArgs: ['Ada'] },
+};
+```
+
+- `args` are the inputs of the original function.
+- `showArgs` are the inputs of its `show` method.
+- `dependencies` replaces helpers that need a browser.
+
+These are also the props of every converted view. Keep the same object between renders until the data changes, because a new one rebuilds the view and resets its state.
 
 ## What converts
 
-| Input | Output |
+NativePort is for JavaScript that builds its interface through a helper called like `el(tag, props, ...children)`. The helper can have any name. React, Vue, TypeScript and plain HTML projects are not converted.
+
+| In the web project | In the app |
 | --- | --- |
-| Static ES modules with portable dependencies | Unchanged source files under `core/` |
-| Nested helper calls and synchronous views | Named React components backed by live nodes |
+| Modules that don't use the browser | The same code in `src/utils` |
+| Functions that build elements | React Native components |
 | `append`, `replaceChildren`, `classList`, `dataset`, `value`, `closest`, `querySelector` and similar | The same calls, redrawing the native view |
 | Click, input, change, submit, close, toggle, focus and Enter handlers | Native events with bubbling and `event.target` |
 | `select`, checkbox, radio, `details`, `dialog`, lists, tables, images | Native controls |
-| Stylesheets | Rules matched in the app by selector, specificity and source order, with inheritance, themes and width queries |
-| Local TTF and OTF fonts, SVG helpers | Loaded in the gallery, drawn with `react-native-svg` |
+| Stylesheets | The same rules, with inheritance, light and dark themes and width queries |
+| Links such as `#/weight` or `weight.html` | Navigation to the screen with that name |
+| TTF and OTF fonts, SVG helpers | Loaded fonts, and drawings with `react-native-svg` |
 
-These need manual work and are listed in `review.md`
+These need work by hand, and `docs/conversion.md` lists the ones it finds:
 
-- Pseudo-elements, hover and focus styles, transitions and keyframes, gradients, and `calc()` that mixes percentages with lengths.
+- Pseudo-elements, hover and focus styles, transitions, keyframes, gradients, and `calc()` that mixes percentages with lengths.
 - Pointer and touch gestures, file, range and color inputs, canvas and video. Date and time inputs become text fields.
-- Browser services such as `localStorage`, `indexedDB`, `location` and `document`, plus any helper that uses them.
-- WOFF and WOFF2 fonts, which native apps cannot load. Supply TTF or OTF.
+- Browser services such as `localStorage`, `indexedDB`, `location` and `document`, and helpers that use them.
+- WOFF and WOFF2 fonts. Supply TTF or OTF.
 
-The source must be JavaScript that builds elements through a helper. React, Vue, TypeScript and plain HTML projects are not converted. A successful build does not establish visual or behavioral equivalence.
+A clean conversion doesn't prove that a screen looks or works the same. Compare each one in `preview`, then try it on a phone.
 
-## Reading the output
-
-1. Check `review.md`. **Functionality to finish by hand** and **Styles not converted** list each loss with its file and line.
-2. Find the generated component in `screens/`. Keep `bindings/`, `core/` and `drafts/` with it.
-3. Look up `files[file].elements.factories` in `report.json`. Supply the listed `required` values via `dependencies`.
-4. For batch runs, use `batch.json` to match source locations to gallery entries. Start the project in `expo/` and inspect the results.
-
-A batch sample file exports an object keyed by `source/path.js#ExportName`. Use the exact ID from `batch.json`.
-
-```js
-export default {
-  'home.js#HomeWelcome': { showArgs: ['Ada'] },
-}
-```
-
-`args` initializes the original view. `showArgs` feeds its `show` method. `dependencies` supplies missing helpers or overrides linked ones. Keep these references stable until the data changes. Rebuilding a runtime view resets its local closure state.
-
-**Use trusted source and sample files.** Generated projects contain source code and execute it when launched. Review copied modules and reports before sharing. Use synthetic records in screenshots.
+Only convert projects and sample files you trust. The app contains their code and runs it.
 
 ## Development
 
 | Path | Purpose |
 | --- | --- |
-| `cli.js` and `src/run.js` | CLI entry and pipeline |
-| `src/` | Analysis, conversion, linking, styling and Expo export |
-| `src/templates/` | Runtime and SVG code copied into drafts |
-| `src/batch/` | Gallery generator and [Android checks](docs/index.html#android) |
-| `examples/hello/` | Self-contained fixture for the demo |
-| `examples/tasks/` | Interactive sample used by the browser comparison |
-| `tests/` | Unit and integration checks |
-| `docs/` | Static GitHub Pages site |
+| `cli.js` | Commands, options and help |
+| `src/run.js` | What each command does |
+| `src/project.js` | Builds the whole app in memory |
+| `src/analyze.js`, `helper.js`, `layout.js` | Read the source, find the helper, decide where files go |
+| `src/components.js`, `link.js`, `styles.js` | Convert views, connect their helpers, convert CSS |
+| `src/update.js` | Compares with the app on disk and protects edits |
+| `src/preview.js` | The side-by-side page |
+| `src/templates/` | Files copied into apps |
+| `examples/` | The demo, and the sample app for the browser comparison |
 
-Run `npm test` after changes, and `npm run test:parity` to compare the sample app with its conversion in Chrome. It creates temporary fixtures and exercises the demo without an emulator. Run `npm run bundle` inside a generated Expo project to check the Android and iOS bundles. See the [developer guide](docs/index.html) for custom entries, Android checks and troubleshooting.
+Run `npm test` after changes. `npm run test:parity` compares the sample app with its conversion in Chrome.
 
-## Publish the docs
+### Publish the docs
 
-Open `docs/index.html` locally or serve the directory with `python -m http.server 8000 --directory docs`. The site uses relative links and needs no build.
-
-After pushing to GitHub, open **Settings → Pages → Deploy from a branch**, choose **main** and **/docs**, then save. See [GitHub's publishing guide](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site).
+The site in `docs/` needs no build. On GitHub, open **Settings → Pages → Deploy from a branch** and choose **main** and **/docs**. See [GitHub's guide](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site).

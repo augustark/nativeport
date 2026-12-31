@@ -28,7 +28,7 @@ export function elementLabel(path,node) {
 }
 
 // Only remove the DOM container when every update ends its branch.
-export function directView({p,init,result,root,ids,name,source,helper}) {
+export function directView({p,init,result,root,ids,names,name,source,helper}) {
   if (root?.type!=='Identifier' || init.arguments.length>2 || init.arguments[1]?.properties?.length!==0 && init.arguments[1]) return
   if (!['div','section','main','article','header','footer'].includes(init.arguments[0].value)) return
   const fn=p.node
@@ -78,6 +78,6 @@ export function directView({p,init,result,root,ids,name,source,helper}) {
   const props=[]
   if (fn.params.length) props.push('args:['+fn.params.map(source)+']=[]')
   if (show.params.length) props.push('showArgs:['+show.params.map(source)+']=[]')
-  if (ids.length) props.push('dependencies:{'+ids.join(',')+'}={}')
+  if (ids.length) props.push('dependencies:{'+names.join(',')+'}={}')
   return 'export function '+name+'({'+props.join(',')+'}) {\n'+rest.map(source).join('\n')+'\n'+text+'\n}'
 }

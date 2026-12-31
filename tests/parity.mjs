@@ -6,22 +6,22 @@ import os from 'node:os'
 import path from 'node:path'
 import { build } from 'esbuild'
 import { chromium } from 'playwright-core'
-import { run } from '../src/run.js'
+import { convert } from '../src/run.js'
 
 const [executablePath, shots] = process.argv.slice(2)
 const root = path.resolve(import.meta.dirname, '..')
 const web = path.join(root, 'examples/tasks/web')
 const POSITION_TOLERANCE = 6 // CSS pixels, for font metrics and form controls
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'nativeport-parity-'))
-const out = path.join(work, 'out')
+const out = path.join(work, 'app')
 
 async function bundle(contents) {
   const { outputFiles } = await build({
     stdin: { contents, resolveDir: root, loader: 'jsx' },
     bundle: true, write: false, jsx: 'automatic', platform: 'browser',
-    resolveExtensions: ['.web.js', '.js', '.jsx', '.json'],
+    resolveExtensions: ['.web.js', '.js', '.jsx', '.ts', '.tsx', '.json'],
     nodePaths: [path.join(root, 'node_modules')],
-    alias: { 'react-native': 'react-native-web' },
+    alias: { 'react-native': 'react-native-web', '@': path.join(out, 'src') },
     define: { 'process.env.NODE_ENV': '"production"', __DEV__: 'false' },
   })
   return outputFiles[0].text
@@ -46,14 +46,14 @@ const measure = () => {
   return rows
 }
 try {
-  await run(['batch', web, out, 'h'])
-  const { views } = JSON.parse(fs.readFileSync(path.join(out, 'batch.json')))
+  await convert(web, out)
+  const { views } = JSON.parse(fs.readFileSync(path.join(out, 'docs/conversion.json')))
   const view = views.find((v) => v.name === 'TasksTaskBoard')
   assert.deepEqual(view.required, [])
   const slashes = (p) => JSON.stringify(p.replaceAll('\\', '/'))
   const original = await bundle(`import { taskBoard } from ${slashes(path.join(web, 'tasks.js'))}; document.body.append(taskBoard())`)
   const converted = await bundle(`import { createRoot } from 'react-dom/client'
-    import { ${view.name} as Screen } from ${slashes(path.join(out, 'screens/tasks.js.jsx'))}
+    import { ${view.name} as Screen } from ${slashes(path.join(out, view.file))}
     createRoot(document.getElementById('root')).render(<Screen />)`)
   const css = fs.readFileSync(path.join(web, 'style.css'), 'utf8')
   const browser = await chromium.launch(executablePath ? { executablePath } : { channel: 'chrome' })

@@ -4,11 +4,8 @@
   "description": "Analyze JavaScript projects and generate React Native drafts and Expo preview galleries.",
   "scripts": {
     "test": "node tests/nativeport.test.mjs",
-    "viewer": "node examples/anemoly/viewer/build.mjs",
-    "viewer-check": "node examples/anemoly/viewer/check.mjs",
-    "compare": "node examples/anemoly/viewer/compare.mjs",
     "demo": "node cli.js batch examples/hello/web output el examples/hello/samples.js",
-    "test:weight": "node tests/weight.integration.mjs"
+    "test:parity": "node tests/parity.mjs"
   },
   "type": "module",
   "dependencies": {
@@ -31,5 +28,12 @@
     "react-native-svg": "^15.16.0",
     "react-native-web": "^0.22.0",
     "react-test-renderer": "^19.2.3"
-  }
+  },
+  "bin": {
+    "nativeport": "cli.js"
+  },
+  "files": [
+    "cli.js",
+    "src"
+  ]
 }

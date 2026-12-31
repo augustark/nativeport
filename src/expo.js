@@ -5,6 +5,7 @@ import { parse } from '@babel/parser'
 
 const dependencies = {
   expo: '58.0.26',
+  'expo-font': '58.0.12',
   react: '19.3.0',
   'react-native': '0.88.1',
   'react-native-svg': '15.16.0',
@@ -14,7 +15,7 @@ const dependencies = {
 
 export function exportExpo(source, dest, entry) {
   const root = fs.realpathSync(source)
-  const main = fs.realpathSync(entry ?? path.join(import.meta.dirname, '../examples/anemoly/viewer/App.jsx'))
+  const main = fs.realpathSync(entry)
   const base = path.dirname(main)
   const files = new Map()
   function visit(file, dir, prefix) {
@@ -89,10 +90,7 @@ export function exportExpo(source, dest, entry) {
   files.set('.gitignore', 'node_modules/\n.expo/\ndist/\n')
   files.set(
     'README.md',
-    '# NativePort Preview\n\nRun npm install then npm start. Run npm run bundle to verify both mobile bundles.\n' +
-      (entry
-        ? ''
-        : '\nWeight uses temporary sample readings. History, Patterns and editing use preview helpers. Findings and persistent storage are disabled.\n'),
+    '# NativePort Preview\n\nRun npm install then npm start. Run npm run bundle to verify both mobile bundles.\n',
   )
   fs.mkdirSync(dest)
   for (const [name, data] of files) {

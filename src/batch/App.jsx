@@ -3,6 +3,8 @@ import { View, Text, ScrollView, Pressable, StatusBar, useColorScheme } from 're
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
 import views from './views.js'
 import samples from './samples.js'
+import fonts from './fonts.js'
+import { useFonts } from 'expo-font'
 
 class Boundary extends React.Component {
   state = { error: null }
@@ -26,9 +28,11 @@ function Preview({ view, color }) {
 }
 export default function App() {
   const [index, setIndex] = useState(0)
+  const [hasFonts, fontError] = useFonts(fonts)
   const dark = useColorScheme() === 'dark'
   const color = dark ? '#e4e8e9' : '#1e3123'
   const view = views[index]
+  if (!hasFonts && !fontError) return null
   if (!view) return <Text>No generated views</Text>
   function move(offset, label) {
     return (

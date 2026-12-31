@@ -1,5 +1,6 @@
 import { run } from '../src/run.js'
 import test from 'node:test'
+import { act } from 'react'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -43,10 +44,11 @@ test('isolates syntax errors and inventories CSS', (t) => {
   assert.equal(r.styles['a.css'].rules[0].selector, '.title')
 })
 test('uses a configurable helper and preserves expression references', () => {
-  const r = components("h('button',{onclick:save},'Save'); h('input',{}); h('p',{...props})", 'h')
+  const r = components("h('button',{onclick:save},'Save'); h('input',{}); h('p',{...props},'x')", 'h')
   assert.match(r.output, /props.onPress/)
   assert.equal(r.converted[0].inputs.onPress, 'save')
-  assert.equal(r.skipped.length, 1)
+  assert.equal(r.skipped.length, 0)
+  assert.match(r.output, /\.\.\.\(props\.\w+ \?\? \{\}\)/)
 })
 
 import { stylesheets } from '../src/styles.js'
@@ -55,7 +57,7 @@ import { mount, loadDraft } from './render-test.mjs'
 test('converts CSS lengths, shorthand, color and flex while reporting omissions', () => {
   const css = stylesheets({
     'site.css':
-      '.card { padding: 1rem 4px; color: #123; flex-direction: row; width:50%; transform:scale(1) } .card:hover{color:red}',
+      '.card { padding: 1rem 4px; color: #123; flex-direction: row; width:50%; mask:url(x) } .card:hover{color:red}',
   })
   assert.deepEqual(css.styles.card, {
     paddingTop: 16,
@@ -81,7 +83,7 @@ test('renders static nested children, conditional content, styles and presses', 
     ]),
   )
   let pressed = 0
-  const view = mount(loadDraft(r.output, { action: { padding: 3 } })[root.name], props)
+  const view = mount(loadDraft(r.output, '.action { padding: 3px }')[root.name], props)
   assert.match(view.json(), /Save/)
   assert.match(view.json(), /padding/)
   view.fire('Pressable', 'onPress')
@@ -197,27 +199,6 @@ test('deduplicates complete expressions and omits inlined children', () => {
   assert.notEqual(result.converted[0].name, result.converted[1].name)
   assert.doesNotMatch(result.output, /useFactory|Element\d/)
 })
-import { styleModule } from '../src/styles.js'
-test('identical style shapes share one definition without losing class names', () => {
-  const sheet = styleModule({
-    one: { width: 5, color: 'red' },
-    two: { color: 'red', width: 5 },
-    three: { width: 6 },
-  })
-  assert.equal(sheet.shared, 1)
-  assert.match(sheet.code, /"two":styles\["one"\]/)
-  assert.match(sheet.code, /"three":\{"width":6\}/)
-})
-test('simple labels use native JSX and only the styles they need', () => {
-  const r = components("h('p',{className:'title'},title)", 'h')
-  assert.match(r.output, /<Text style=/)
-  assert.doesNotMatch(r.output, /runtime|useFactory/)
-  const view = mount(loadDraft(r.output, { title: { color: 'red' } })[r.converted[0].name], {
-    title: 'Hello',
-  })
-  assert.match(view.json(), /red.*Hello/)
-  view.close()
-})
 import { linkViews } from '../src/link.js'
 test('links named imports and skips browser-only declarations in mixed files', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nativeport-links-'))
@@ -245,9 +226,9 @@ test('theme tokens, font shorthand, grid and SVG descendants', () => {
   const dark = stylesheets(sources, true)
   assert.equal(dark.styles.value.lineHeight, 24)
   assert.equal(dark.styles.value.color, '#ffffff')
-  assert.equal(dark.selectors['.chart .dot'].strokeWidth, 2)
-  assert.equal(stylesheets(sources).selectors['.chart .dot'].fill, '#222222')
-  assert.equal(dark.styles.days.gridColumns, 7)
+  assert.deepEqual(dark.rules[1].style, { fill: '#ffffff', strokeWidth: 2 })
+  assert.equal(stylesheets(sources).rules[1].style.fill, '#222222')
+  assert.equal(dark.rules[2].style.grid.length, 8)
 })
 test('native form submission, dialog dismissal and decimal keyboard', () => {
   const result = components(
@@ -269,24 +250,6 @@ test('native form submission, dialog dismissal and decimal keyboard', () => {
   view.fire('Modal', 'onRequestClose')
   assert.ok(saved && closed)
   view.close()
-})
-test('resolves relative unit typography even when the parent rule comes later', () => {
-  const css = stylesheets({
-    css: ':is(.reading, .timer) .unit{font-size:0.45em} .reading{font-size:40px} .timer{font-size:60px}',
-  })
-  assert.equal(css.selectors['.reading .unit'].fontSize, 18)
-  assert.equal(css.selectors['.timer .unit'].fontSize, 27)
-})
-import { comparePixels } from '../examples/anemoly/viewer/diff.js'
-test('visual comparison tolerates small color changes and locates the busiest band', () => {
-  const a = new Uint8ClampedArray(81 * 4)
-  const b = a.slice()
-  b[0] = 24
-  assert.equal(comparePixels(a, b, 1).changed, 0)
-  const c = a.slice()
-  c[322] = 25
-  assert.deepEqual(comparePixels(a, c, 1), { changed: 1, height: 81, percent: 1.235, top: 80 })
-  assert.throws(() => comparePixels(a, c, 2))
 })
 import { exportExpo } from '../src/expo.js'
 test('Expo export follows static imports and protects existing output', (t) => {
@@ -329,7 +292,7 @@ test('bundled demo exports a linked view with runnable sample props', async (t) 
   const { default: samples } = await import('../examples/hello/samples.js')
   const { greeting } = await import('../examples/hello/web/message.js')
   const read = (file) => fs.readFileSync(path.join(out, 'expo/generated/drafts', file), 'utf8')
-  const component = loadDraft(read('home.js.jsx'), {}, read('runtime.js'))[view.name]
+  const component = loadDraft(read('home.js.jsx'), '', { runtime: read('runtime.js') })[view.name]
   const result = mount(component, { ...samples[view.id], dependencies: { greeting } })
   assert.match(result.json(), /Hello, Ada!/)
   result.close()
@@ -396,19 +359,178 @@ test('runtime respects dynamic hidden flags and lays table cells out in rows', (
   )
   view.close()
 })
-test('timer labels keep percentage positioning and scoped colors', () => {
-  const { selectors } = stylesheets({
-    's.css':
-      ':root{--label:#111111}.timer{--label:#eeeeee}.caption{color:var(--label)}.timer :is(button.main, .button){color:#123456}',
+test('keeps themed borders, flex sizing and automatic margins', () => {
+  const source = {
+    'x.css':
+      ':root{--edge:light-dark(#123,#abc)}.field{flex:1 1 8rem;margin:0 auto;border:1px solid var(--edge)}.icon{flex:none;border:0}.row{border-bottom:2px solid blue;flex-basis:100%}.bad{border:var(--missing);grid-template-columns:subgrid}',
+  }
+  const { styles, skipped } = stylesheets(source, true)
+  assert.equal(styles.field.borderColor, '#abc')
+  assert.equal(stylesheets(source).styles.field.borderColor, '#123')
+  assert.equal(styles.field.flexBasis, 128)
+  assert.equal(styles.field.marginLeft, 'auto')
+  assert.deepEqual(styles.icon, { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', borderWidth: 0 })
+  assert.deepEqual(styles.row, {
+    borderBottomWidth: 2,
+    borderBottomColor: 'blue',
+    flexBasis: '100%',
   })
-  assert.equal(selectors['.timer .caption'].color, '#eeeeee')
-  assert.equal(selectors['.timer button.main'].color, '#123456')
-  const { Example } = loadDraft(`
- import {element as el,display} from './runtime.js'
- export function Example(){return display(el('span',{style:'left: 75%; translate: -75%'},'3h'))}`)
+  assert.equal(skipped.length, 2)
+})
+test('applies compound selectors and keeps equal grid cells on partial rows', () => {
+  const { Example } = loadDraft(
+    `
+    import {element,display} from './runtime.js'
+    export function Example(){return display(element('div',{className:'initials options'},'A',false,null,'B','C'))}
+  `,
+    '.options{display:grid;gap:4px}.options.initials{grid-template-columns:repeat(2,minmax(0,1fr))}',
+  )
   const view = mount(Example)
-  const style = JSON.parse(view.json()).props.style
-  assert.equal(style.left, '75%')
-  assert.equal(style.transform[0].translateX, '-75%')
+  const rows = JSON.parse(view.json()).children
+  assert.equal(rows.length, 2)
+  assert.equal(rows[0].props.style.columnGap, 4)
+  assert.equal(rows[1].children.length, 2)
+  assert.equal(rows[1].children[0].children[0].children[0], 'C')
   view.close()
+})
+
+// Renders markup built with the element helper `el` and returns the mounted view.
+function render(markup, css, options) {
+  const { Example } = loadDraft(
+    `import {element as el,display} from './runtime.js'
+    export function Example(){return display(${markup})}`,
+    css,
+    options,
+  )
+  return mount(Example)
+}
+test('specificity, source order, !important and inheritance decide the style', () => {
+  const css = `
+    #save{color:#010101} button.main{color:#020202} .main{color:#030303} button{color:#040404}
+    .card{color:#050505;font-size:20px;line-height:1.5} .note{font-size:.5em}
+    .late{opacity:.2} .late.late{opacity:.4} .now{opacity:1 !important}`
+  const button = render("el('button',{id:'save',className:'main'},'Save')", css)
+  assert.equal(button.find('Text')[0].props.style.color, '#010101')
+  const nested = render("el('div',{className:'card'},el('p',{className:'note late now'},'Hi'))", css)
+  const { style } = nested.find('Text')[0].props
+  assert.deepEqual(
+    [style.color, style.fontSize, style.lineHeight, style.opacity],
+    ['#050505', 10, 15, 1],
+  )
+})
+test('attribute, state, structural and relational selectors match', () => {
+  const css = `
+    button[aria-pressed="true"]{background:#111111}
+    .row:has(> .urgent){background:#222222} .row:not(:first-child){margin-top:7px}
+    li:nth-child(2n+1){opacity:.5} h2 + p{color:#333333} .x::before{content:""} .x:hover{color:red}`
+  const pressed = render("el('button',{'aria-pressed':'true'},'All')", css)
+  assert.equal(pressed.tree().props.style.backgroundColor, '#111111')
+  const rows = render(
+    "el('div',{},el('div',{className:'row'},'a'),el('div',{className:'row'},el('i',{className:'urgent'},'b')))",
+    css,
+  ).tree().children
+  assert.equal(rows[0].props.style.marginTop, undefined)
+  assert.equal(rows[1].props.style.marginTop, 7)
+  assert.equal(rows[1].props.style.backgroundColor, '#222222')
+  const list = render("el('ul',{},el('li',{},'1'),el('li',{},'2'),el('li',{},'3'))", css)
+  assert.deepEqual(list.tree().children.map((c) => c.props.style.opacity), [0.5, undefined, 0.5])
+  assert.equal(stylesheets({ css }).skipped.length, 2)
+})
+test('width queries, dark mode queries, nesting and scoped tokens apply', () => {
+  const css = `:root{--ink:#111111}@media (prefers-color-scheme: dark){:root{--ink:#eeeeee}}
+    .a{color:var(--ink);& .b{opacity:.5}} @media (width < 30rem){.a{padding:calc(1rem + 2px)}}
+    .live{--ink:#abcdef}`
+  const markup = "el('p',{className:'a'},'x')"
+  const style = (options) => render(markup, css, options).tree().props.style
+  assert.equal(style({}).paddingTop, 18)
+  assert.equal(style({ width: 900 }).paddingTop, undefined)
+  assert.equal(style({ scheme: 'dark' }).color, '#eeeeee')
+  const live = render("el('div',{className:'live'},el('p',{className:'a'},el('b',{className:'b'},'x')))", css)
+  assert.equal(live.find('Text')[0].props.style.color, '#abcdef')
+  assert.equal(live.find('Text')[1].props.style.opacity, 0.5)
+})
+test('handlers read and write live nodes, including select, checkbox and delegated clicks', () => {
+  const r = components(
+    `function form(save){
+      const name=h('input',{type:'text',maxLength:20,'aria-label':'Name'})
+      const kind=h('select',{},h('option',{value:'a'},'First'),h('option',{value:'b'},'Second'))
+      const agree=h('input',{type:'checkbox'})
+      const list=h('ul',{role:'list'})
+      list.addEventListener('click',e=>e.target.closest('li').remove())
+      return h('form',{onsubmit(e){},onreset:null},name,kind,agree,list)
+    }`.replace('onsubmit(e){},onreset:null', `onsubmit:e=>{
+      e.preventDefault()
+      save(name.value,kind.value,agree.checked)
+      list.append(h('li',{className:'item'},h('button',{type:'button'},name.value)))
+      list.dataset.count=list.children.length
+      name.value=''
+    }`),
+    'h',
+  )
+  assert.deepEqual([r.skipped.length, r.factorySkips.length], [0, 0])
+  let saved
+  const view = mount(loadDraft(r.output)[r.factories[0].name], {
+    args: [(...values) => (saved = values)],
+  })
+  view.fire('TextInput', 'onChangeText', 'Ada')
+  assert.equal(view.find('TextInput')[0].props.maxLength, 20)
+  view.fire('Switch', 'onValueChange', true)
+  const press = (props) => props.onPress()
+  act(() => press(view.find('Pressable').find((p) => p.props.accessibilityRole === 'menuitem' && /Second/.test(textOf(p))).props))
+  view.fire('TextInput', 'onSubmitEditing')
+  assert.deepEqual(saved, ['Ada', 'b', true])
+  assert.equal(view.find('TextInput')[0].props.value, '')
+  const added = () => view.find('Pressable').filter((p) => textOf(p) === 'Ada')
+  assert.equal(added().length, 1)
+  act(() => press(added()[0].props))
+  assert.equal(added().length, 0)
+  view.close()
+})
+const textOf = (item) => (typeof item === 'string' ? item : item.children.map(textOf).join(''))
+test('inline style strings, long rows and line breaks lay out natively', () => {
+  const bar = render("el('span',{style:'left: 75%; translate: -75%; position: absolute'},'3h')", '')
+  assert.equal(bar.tree().props.style.left, '75%')
+  assert.deepEqual(bar.tree().props.style.transform[0], { translateX: '-75%' })
+  const row = render("el('div',{className:'r'},el('span',{},'Long'),el('b',{className:'n'},'1'))", '.r{display:flex}.n{flex:none}')
+  assert.deepEqual(row.tree().children.map((c) => c.props.style.flexShrink), [1, 0])
+  assert.equal(textOf(render("el('p',{},'a',el('br'),'b')", '').tree()), 'a\nb')
+})
+test('reports lost behavior instead of dropping the element', () => {
+  const r = components("h('div',{onpointermove:drag},h('input',{type:'date'}));h('canvas',{})", 'h')
+  assert.equal(r.converted.length, 1)
+  assert.deepEqual(r.losses.map((l) => l.reason), ['event pointermove', 'date input shown as a text field'])
+  assert.deepEqual(r.skipped.map((l) => l.reason), ['tag canvas'])
+})
+test('links mutually recursive helpers and changing module state', (t) => {
+  const code =
+    'let open=0;const even=n=>n?odd(n-1):true;const odd=n=>n?even(n-1):false;const toggle=()=>{open++};function panel(){return h("button",{onclick:toggle},even(2),open)}'
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nativeport-cycle-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  fs.writeFileSync(path.join(dir, 'page.js'), code)
+  const files = analyze(dir).files
+  files['page.js'].elements = components(code, 'h')
+  const { modules } = linkViews(dir, files, 'h')
+  assert.deepEqual(files['page.js'].elements.factories[0].required, [])
+  assert.match(modules['page.js'], /export let open/)
+})
+test('expo without an entry exports a gallery and copies native fonts', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nativeport-gallery-'))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  fs.cpSync('examples/hello/web', path.join(root, 'web'), { recursive: true })
+  fs.writeFileSync(path.join(root, 'web/a.ttf'), 'font')
+  fs.appendFileSync(path.join(root, 'web/style.css'), '@font-face{font-family:"A";src:url(a.ttf)}@font-face{font-family:B;src:url(b.woff2)}')
+  await run(['convert', path.join(root, 'web'), path.join(root, 'out'), 'el'])
+  await run(['expo', path.join(root, 'out'), path.join(root, 'app')])
+  assert.match(fs.readFileSync(path.join(root, 'app/src/fonts.js'), 'utf8'), /"A": require/)
+  assert.ok(fs.existsSync(path.join(root, 'app/assets/fonts/a.ttf')))
+  assert.match(fs.readFileSync(path.join(root, 'app/src/views.js'), 'utf8'), /HomeWelcome/)
+  assert.match(fs.readFileSync(path.join(root, 'out/review.md'), 'utf8'), /@font-face B needs a local TTF/)
+})
+test('the tool contains no code from a particular app', () => {
+  const read = (dir) =>
+    fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+      const file = path.join(dir, e.name)
+      return e.isDirectory() ? read(file) : [fs.readFileSync(file, 'utf8')]
+    })
+  assert.doesNotMatch([...read('src'), ...read('examples')].join(''), /anemoly|satoshi|weightpage/i)
 })

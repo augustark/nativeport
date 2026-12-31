@@ -76,6 +76,10 @@ npm start</code></pre>
         </section>
         <section id="commands">
           <h2>Commands</h2>
+          <p>To use this checkout globally, run <code>npm link</code> once from the NativePort root after <code>npm ci</code>. Keep the checkout in place. From your web project, try the following commands.</p>
+          <pre><code>nativeport --version
+nativeport analyze . ../nativeport-audit</code></pre>
+          <p>Use <code>npm unlink -g nativeport</code> to remove the link. The examples below also work without linking.</p>
           <p>
             Run these from the NativePort root. Replace <code>../web</code> with your source folder.
             Use <code>node cli.js --help</code> for the short form.
@@ -102,8 +106,8 @@ npm start</code></pre>
           <h3>Expo</h3>
           <pre><code>node cli.js expo converted mobile ./preview/App.jsx</code></pre>
           <p>
-            Use your own entry to control navigation and real data. Omitting the entry selects the
-            Anemoly Weight pilot, which needs its own web source.
+            Use your own entry to control navigation and real data. Omitting the entry exports
+            a gallery of every converted view.
           </p>
         </section>
         <section id="input">
@@ -283,8 +287,8 @@ node src/batch/check.mjs gallery emulator-5554</code></pre>
           </p>
           <p>
             Add a regression case in <code>tests/nativeport.test.mjs</code>, run
-            <code>npm test</code>, then generate a fresh demo. The optional Weight viewer and
-            screenshot comparisons are documented in <code>examples/anemoly/README.md</code>.
+            <code>npm test</code>, then generate a fresh demo. Run
+            <code>npm run test:parity</code> to compare the sample app with its conversion in Chrome.
           </p>
           <a href="#start">Back to quick start ↑</a>
         </section>

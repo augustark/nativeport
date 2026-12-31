@@ -3,6 +3,7 @@ import path from 'node:path'
 import { parse } from '@babel/parser'
 import babel from '@babel/traverse'
 import globals from 'globals'
+import { NATIVE_GLOBALS, UNSUPPORTED_DOM } from './web-apis.js'
 
 // Extract only the declarations reachable from a view, even in modules with browser-only siblings.
 export function linkViews(root, files, helper) {
@@ -35,20 +36,17 @@ export function linkViews(root, files, helper) {
               table.set(id, { target, imported: n.imported.name })
             continue
           }
-          if (
-            !b.constant ||
-            !(
-              q.isFunctionDeclaration() ||
-              (q.isVariableDeclarator() && n.id.type === 'Identifier' && q.parent.kind === 'const')
-            )
-          )
-            continue
+          const isVariable = q.isVariableDeclarator() && n.id.type === 'Identifier'
+          if (!isVariable && !(q.isFunctionDeclaration() && b.constant)) continue
           const text = code.slice(n.start, n.end)
           if (id === helper && /document\.createElement\(/.test(text)) {
             table.set(id, { native: 'element' })
             continue
           }
-          if (/document\.createElementNS\(/.test(text) && /setAttribute\(/.test(text)) {
+          // Only a generic svg(tag, ...) helper maps to the renderer, not one that draws a fixed icon.
+          const drawn = /document\.createElementNS\([^,]+,\s*(\w+)\)/.exec(text)?.[1]
+          const [first] = (q.isVariableDeclarator() ? n.init : n)?.params ?? []
+          if (drawn && first?.name === drawn) {
             table.set(id, { native: 'svg' })
             continue
           }
@@ -60,8 +58,9 @@ export function linkViews(root, files, helper) {
               const ref = r.scope.getBinding(name)
               if (!ref) {
                 if (
-                  !Object.hasOwn(globals.builtin, name) ||
-                  ['globalThis', 'eval', 'Function'].includes(name)
+                  !NATIVE_GLOBALS.has(name) &&
+                  (!Object.hasOwn(globals.builtin, name) ||
+                  ['globalThis', 'eval', 'Function'].includes(name))
                 )
                   valid = false
                 return
@@ -69,12 +68,7 @@ export function linkViews(root, files, helper) {
               if (ref.scope === p.scope && ref !== b) refs.add(name)
             },
             MemberExpression(r) {
-              if (
-                /^(querySelector|appendChild|append|replaceChildren|addEventListener|setAttribute|getAttribute|innerHTML|textContent|dataset|style)$/.test(
-                  r.node.property.name,
-                )
-              )
-                valid = false
+              if (!r.node.computed && UNSUPPORTED_DOM.test(r.node.property.name)) valid = false
             },
             JSXElement() {
               valid = false
@@ -89,7 +83,7 @@ export function linkViews(root, files, helper) {
           if (valid)
             table.set(id, {
               refs,
-              code: (q.isVariableDeclarator() ? 'const ' : '') + text,
+              code: (q.isVariableDeclarator() ? q.parent.kind + ' ' : '') + text,
               start: n.start,
             })
         }
@@ -98,27 +92,34 @@ export function linkViews(root, files, helper) {
     })
     return table
   }
-  const memo = new Map()
-  function get(file, id) {
-    const key = file + '#' + id
-    if (memo.has(key)) return memo.get(key)
-    memo.set(key, null)
+  const keyFor = (file, id) => file + '#' + id
+  function dependenciesOf(file, id) {
     const entry = bindings(file).get(id)
     if (!entry) return null
-    const deps = []
-    if (entry.target && !files[entry.target].candidate) deps.push(get(entry.target, entry.imported))
-    for (const ref of entry.refs ?? []) deps.push(get(file, ref))
-    if (deps.includes(null)) return null
-    const result = { file, id, entry, deps }
-    memo.set(key, result)
-    return result
+    if (entry.target) return files[entry.target].candidate ? [] : [[entry.target, entry.imported]]
+    return [...(entry.refs ?? [])].map((ref) => [file, ref])
+  }
+  // Links a name only when everything it reaches can be extracted. Cycles are fine.
+  function get(file, id) {
+    const reached = new Set(),
+      waiting = [[file, id]]
+    while (waiting.length) {
+      const [f, name] = waiting.pop()
+      if (reached.has(keyFor(f, name))) continue
+      reached.add(keyFor(f, name))
+      const next = dependenciesOf(f, name)
+      if (!next) return null
+      waiting.push(...next)
+    }
+    return { file, id }
   }
   function use(record) {
-    const { file, id, deps } = record
+    const { file, id } = record
+    const entry = bindings(file).get(id)
     if (!outputs.has(file)) outputs.set(file, new Map())
     if (outputs.get(file).has(id)) return
-    outputs.get(file).set(id, record)
-    deps.forEach(use)
+    outputs.get(file).set(id, { id, entry })
+    for (const [f, name] of dependenciesOf(file, id)) use({ file: f, id: name })
   }
   for (const [file, row] of Object.entries(files)) {
     for (const view of row.elements?.factories ?? []) {

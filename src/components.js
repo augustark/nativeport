@@ -1,25 +1,32 @@
-import {namesForModule,elementLabel,directView,nativeLeaf} from './clean.js'
+import {namesForModule,elementLabel,directView} from './clean.js'
+import {NATIVE_GLOBALS,UNSUPPORTED_DOM,UNSUPPORTED_TAGS,UNSUPPORTED_INPUTS,SUPPORTED_EVENTS} from './web-apis.js'
 import {parse} from '@babel/parser'
 import babel from '@babel/traverse'
 import globals from 'globals'
 
-const tags=/^(a|form|dialog|div|section|article|header|footer|main|span|p|strong|small|label|h[1-6]|button|input|textarea)$/
-const attributes=new Set(['className','aria-label','onclick','onClick','disabled','key','oninput','onchange','onChange','placeholder','value','type','open','onclose','onsubmit','onSubmit','href'])
-const keyOf=p=>p.key.name??p.key.value
+const VOID=/^(input|textarea|select|img|br|hr|svg)$/
+const keyOf=p=>p.key?.name??p.key?.value
+const propertiesOf=node=>node.arguments[1]?.type==='ObjectExpression' ? node.arguments[1].properties : []
+const valueOf=(node,key)=>propertiesOf(node).find(p=>p.type==='ObjectProperty'&&keyOf(p)===key)?.value
 function unsupported(node) {
-  const [tag,props]=node.arguments
+  const [tag]=node.arguments
   if (tag?.type!=='StringLiteral') return 'dynamic tag'
-  if (!tags.test(tag.value)) return 'tag '+tag.value
-  if (props && props.type!=='ObjectExpression') return 'dynamic properties'
-  for (const p of props?.properties??[]) {
-    if (p.type!=='ObjectProperty'||p.computed) return 'dynamic property'
-    const key=keyOf(p)
-    if(key==='type' && !(tag.value==='button' && ['button','submit'].includes(p.value.value) ||
-      tag.value==='input' && ['text','email','number'].includes(p.value.value)))return 'unsupported type'
-    if(key==='href' && tag.value!=='a')return 'unsupported href'
-    if (!attributes.has(key)) return 'property '+key
-    if (/^(oninput|onchange|onChange|value|placeholder)$/.test(key)&& !/^(input|textarea)$/.test(tag.value)) return 'property '+key
+  if (UNSUPPORTED_TAGS.test(tag.value)) return 'tag '+tag.value
+  if (tag.value==='input' && UNSUPPORTED_INPUTS.test(valueOf(node,'type')?.value)) return 'input type '+valueOf(node,'type').value
+  if (propertiesOf(node).some(p=>p.type==='ObjectMethod'||p.computed)) return 'computed property or method'
+}
+// Kept elements that still need a look: behavior the runtime cannot reproduce.
+function lossesOf(node) {
+  const losses=[]
+  for (const p of propertiesOf(node)) {
+    const key=String(keyOf(p)??'')
+    const event=/^on([a-z]+)$/i.exec(key)?.[1].toLowerCase()
+    if (event && !SUPPORTED_EVENTS.test(event)) losses.push('event '+event)
+    if (/^(innerHTML|outerHTML)$/.test(key)) losses.push(key)
+    if (key==='type' && /^(date|time|datetime-local|month|week)$/.test(p.value.value)) losses.push(p.value.value+' input shown as a text field')
+    if (key==='src' && p.value.type==='StringLiteral' && !/^(https?|data):/.test(p.value.value)) losses.push('local image '+p.value.value)
   }
+  return losses
 }
 const isCall=(n,h)=>n?.type==='CallExpression' && n.callee.name===h
 const literal=n=>['StringLiteral','NumericLiteral','BooleanLiteral','NullLiteral'].includes(n.type)
@@ -45,12 +52,15 @@ function draft(node,helper,source,inputs,inline,prefix='') {
   function child(n,key) {
     return n.type==='SpreadElement' ? '...('+expression(n.argument,key)+' ?? [])' : expression(n,key)
   }
-  const fields=(attrs?.properties??[]).map(p=>{
+  const fields=propertiesOf(node).map(p=>{
+    if (p.type==='SpreadElement') return '...('+expression(p.argument,prefix+'properties')+' ?? {})'
     const key=keyOf(p)
-    const alias=({onclick:'onPress',onClick:'onPress','aria-label':'accessibilityLabel'})[key]??key
+    const alias=({onclick:'onPress',onClick:'onPress','aria-label':'accessibilityLabel',key:'itemKey',ref:'itemRef'})[key]??
+      String(key).replace(/[^a-zA-Z0-9]+(.)?/g,(_,c)=>(c??'').toUpperCase())
     return JSON.stringify(key)+':'+expression(p.value,prefix+alias)
   })
-  return 'element('+[JSON.stringify(tag.value),'{'+fields.join(',')+'}',...children.map((c,i)=>child(c,prefix+'child'+i))].join(', ')+')'
+  const properties=attrs && attrs.type!=='ObjectExpression' ? expression(attrs,prefix+'properties') : '{'+fields.join(',')+'}'
+  return 'element('+[JSON.stringify(tag.value),properties,...children.map((c,i)=>child(c,prefix+'child'+i))].join(', ')+')'
 }
 
 // Keep closure state and branch order for synchronous view factories.
@@ -68,32 +78,36 @@ function factory(p,helper,source,unique) {
   const line=fn.loc.start.line
   const dependencies=new Set()
   let reason, replacements=0
+  const losses=[]
   p.traverse({
     ReferencedIdentifier(q) {
       const id=q.node.name
       const b=q.scope.getBinding(id)
       if (b && b.path.node.start>=fn.start && b.path.node.end<=fn.end) return
       if (id===helper || (!b && Object.hasOwn(globals.builtin,id))) return
+      if (!b && NATIVE_GLOBALS.has(id)) return
       if (!b && Object.hasOwn(globals.browser,id)) reason??='browser global '+id
       dependencies.add(id)
     },
     CallExpression(q) {
       const n=q.node
-      if (isCall(n,helper)) reason??=unsupported(n)
+      if (isCall(n,helper)) {
+        const problem=unsupported(n)
+        if (problem && problem!=='dynamic tag' && !problem.startsWith('computed')) reason??=problem
+        losses.push(...lossesOf(n).map(reason=>({line:n.loc.start.line,reason})))
+      }
       if (n.callee.property?.name==='replaceChildren') replacements++
       if (n.callee.property?.name==='addEventListener' &&
-        (!['click','input','change'].includes(n.arguments[0]?.value)||n.arguments.length!==2)) reason??='unsupported event'
+        !SUPPORTED_EVENTS.test(n.arguments[0]?.value)) losses.push({line:n.loc.start.line,reason:'event '+(n.arguments[0]?.value??'chosen at runtime')})
     },
     MemberExpression(q) {
       const key=q.node.property.name
-      if (/^(append|appendChild|remove|classList|querySelector|innerHTML|setAttribute|style|dataset)$/.test(key)) reason??='DOM .'+key
+      if (!q.node.computed && UNSUPPORTED_DOM.test(key)) reason??='DOM .'+key
     },
     ThisExpression(){reason??='this binding'},
-    JSXElement(){reason??='embedded JSX'},
-    AwaitExpression(){reason??='asynchronous code'}
+    JSXElement(){reason??='embedded JSX'}
   })
-  if (init.arguments.length<3 && !replacements && !source(fn).includes('.textContent') && !/^(input|textarea)$/.test(init.arguments[0]?.value)) reason??='empty root'
-  if (object && !result.properties.some(x=>x.key && keyOf(x)==='show')) reason??='missing show method'
+  if (init.arguments.length<3 && !replacements && !/\.(textContent|append|prepend|appendChild)\b/.test(source(fn)) && !VOID.test(init.arguments[0]?.value)) reason??='empty root'
 
   if (reason) return {line,reason}
   const ids=[...dependencies]
@@ -102,23 +116,23 @@ function factory(p,helper,source,unique) {
   if (direct) {
     try {
       parse(direct,{sourceType:'module',plugins:['jsx']})
-      return {name,line,source:label,dependencies:ids,replacements,kind:'direct',jsx:direct}
+      return {name,line,source:label,dependencies:ids,replacements,losses,kind:'direct',jsx:direct}
     } catch { /* Keep separate scopes when local bindings collide. */ }
   }
   const jsx='function build'+name+'('+helper+', {'+ids.join(', ')+'}, nativePortArgs) {\n'+
     (fn.id?source(fn):'const '+label+' = '+source(fn)+';')+'\nreturn '+label+'(...nativePortArgs)\n}\n'+
     'export function '+name+'(props) { return useFactory(build'+name+',props) }'
   try {parse(jsx,{sourceType:'module'})} catch {return {line,reason:'factory binding conflict'}}
-  return {name,line,source:label,dependencies:ids,replacements,kind:'runtime',jsx}
+  return {name,line,source:label,dependencies:ids,replacements,losses,kind:'runtime',jsx}
 }
 
 export function components(code, helper, runtime='./runtime.js',prefix='') {
   const tree=parse(code,{sourceType:'module',plugins:['jsx']})
   const source=n=>code.slice(n.start,n.end)
-  const replacements=[],converted=[],skipped=[],factories=[],factorySkips=[],empty=[],bodies=[]
+  const replacements=[],converted=[],skipped=[],factories=[],factorySkips=[],empty=[],bodies=[],losses=[]
   const unique=namesForModule(prefix)
   const inline=new Set(),owned=new Set(),seen=new Map()
-  const reused=[],native=new Set()
+  const reused=[]
   let needsElements=false
   function emit(node,path,extra,group,meta){
     const inputs={}
@@ -131,10 +145,9 @@ export function components(code, helper, runtime='./runtime.js',prefix='') {
     const name=unique(elementLabel(path,node),extra)
     seen.set(expr,name)
     const params=Object.keys(inputs).length?'props':''
-    const jsx=nativeLeaf(node,inputs,native)
-    if(!jsx)needsElements=true
-    bodies.push('export function '+name+'('+params+') { return '+(jsx??'display('+expr+')')+' }')
-    group.push({...meta,name,inputs,kind:jsx?'direct':'runtime'})
+    needsElements=true
+    bodies.push('export function '+name+'('+params+') { return '+'display('+expr+') }')
+    group.push({...meta,name,inputs})
   }
   babel.default(tree,{
     'FunctionDeclaration|ArrowFunctionExpression|FunctionExpression'(p) {
@@ -142,7 +155,8 @@ export function components(code, helper, runtime='./runtime.js',prefix='') {
       const f=factory(p,helper,source,unique)
       if (!f) return
       if (f.reason) { factorySkips.push(f);return }
-      const {jsx,...meta}=f
+      const {jsx,losses:lost,...meta}=f
+      losses.push(...lost)
       owned.add(p.node)
       factories.push(meta)
       bodies.push(jsx)
@@ -166,7 +180,8 @@ export function components(code, helper, runtime='./runtime.js',prefix='') {
         if (covered || !call.arguments.length) continue
         emit({...n,arguments:[tag,n.arguments[1],...call.arguments]},p,'Content',replacements,{line:call.loc.start.line,container:line})
       }
-      if (!/^(input|textarea)$/.test(tag.value) && children.every(c=>c.type==='NullLiteral'||c.type==='BooleanLiteral'||c.value===''||(c.type==='ArrayExpression'&&!c.elements.length))) {
+      if (!p.findParent(q=>owned.has(q.node))) losses.push(...lossesOf(n).map(reason=>({line,reason})))
+      if (!VOID.test(tag.value) && children.every(c=>c.type==='NullLiteral'||c.type==='BooleanLiteral'||c.value===''||(c.type==='ArrayExpression'&&!c.elements.length))) {
         empty.push({line,tag:tag.value,status:updates.length?'deferred':'empty',updates})
         return
       }
@@ -174,9 +189,7 @@ export function components(code, helper, runtime='./runtime.js',prefix='') {
     }
   })
   const imports=[]
-  if(factories.some(f=>f.kind==='direct'))native.add('View')
-  if(native.delete('styles'))imports.push('import styles from '+JSON.stringify(runtime.replace(/runtime\.js$/,'styles.js')))
-  if(native.size)imports.push("import {"+[...native].join(',')+"} from 'react-native'")
+  if(factories.some(f=>f.kind==='direct'))imports.push("import {View} from 'react-native'")
   const helpers=[]
   if(needsElements)helpers.push('element')
   if(needsElements || factories.some(f=>f.kind==='direct'))helpers.push('display')
@@ -184,6 +197,6 @@ export function components(code, helper, runtime='./runtime.js',prefix='') {
   if(helpers.length)imports.push('import {'+helpers.join(',')+'} from '+JSON.stringify(runtime))
   const output=imports.join('\n')+'\n\n'+bodies.join('\n\n')+'\n'
   parse(output,{sourceType:'module',plugins:['jsx']})
-  return {output,reused,replacements,converted,skipped,empty,factories,factorySkips}
+  return {output,losses,reused,replacements,converted,skipped,empty,factories,factorySkips}
 }
 

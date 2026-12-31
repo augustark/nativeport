@@ -1,15 +1,19 @@
+#!/usr/bin/env node
+import pkg from './package.json' with { type: 'json' }
 import { run } from './src/run.js'
 
-if (['--help', '-h'].includes(process.argv[2])) {
+if (['--version', '-v'].includes(process.argv[2])) {
+  console.log(pkg.version)
+} else if (process.argv.length === 2 || ['--help', '-h'].includes(process.argv[2])) {
   console.log(`NativePort
 
-node cli.js analyze SOURCE NEW_OUTPUT
-node cli.js convert SOURCE NEW_OUTPUT [HELPER]
-node cli.js batch SOURCE NEW_OUTPUT HELPER [SAMPLES]
-node cli.js expo CONVERSION NEW_OUTPUT [ENTRY]
+nativeport analyze SOURCE NEW_OUTPUT
+nativeport convert SOURCE NEW_OUTPUT [HELPER]
+nativeport batch SOURCE NEW_OUTPUT HELPER [SAMPLES]
+nativeport expo CONVERSION NEW_OUTPUT [ENTRY]
 
 Use a new output directory outside the source tree.
-Run npm run demo for a complete example.`)
+Run npm run demo in the NativePort checkout for a complete example.`)
 } else {
   await run(process.argv.slice(2))
 }

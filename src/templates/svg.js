@@ -1,9 +1,10 @@
-﻿import React from 'react'
+import React from 'react'
 import {
   Svg,
   Path,
   Rect,
   Text,
+  TSpan,
   Polyline,
   Line,
   Circle,
@@ -11,13 +12,13 @@ import {
   Polygon,
   G,
 } from 'react-native-svg'
-import styles from './styles.js'
+import { element, renderers } from './runtime.js'
 
 const types = {
-  svg: Svg,
   path: Path,
   rect: Rect,
   text: Text,
+  tspan: TSpan,
   polyline: Polyline,
   line: Line,
   circle: Circle,
@@ -26,45 +27,39 @@ const types = {
   g: G,
 }
 const camel = (key) => key.replace(/-([a-z])/g, (_, c) => c.toUpperCase())
+const DRAWN = /^(fill|stroke|font|opacity)/
+const DROPPED = /^(class|className|role|xmlns|style|aria-hidden)$/
 
-export function svg(tag, attrs = {}, ...children) {
-  const node = { tag, attrs, children }
-  if (tag !== 'svg') return node
-  const classes = String(attrs.class ?? '').split(/\s+/)
-  function draw(item, key) {
-    if (typeof item !== 'object') return item
-    const { tag, attrs, children } = item
-    if (!types[tag]) throw Error('Unsupported SVG element ' + tag)
-    const props = { key }
-    for (const [k, v] of Object.entries(attrs)) {
-      if (k === 'class' || k === 'role') continue
-      props[k === 'aria-label' ? 'accessibilityLabel' : camel(k)] = v
-    }
-    if (tag === 'svg') {
-      const [, , width, height] = String(attrs.viewBox).split(/[ ,]+/).map(Number)
-      props.accessibilityRole = 'image'
-      props.style = classes.map((c) => styles[c])
-      if (width > 0 && height > 0 && attrs.height == null) {
-        props.width = '100%'
-        props.style.push({ aspectRatio: width / height })
-      }
-    } else {
-      const selectors = [
-        tag,
-        ...String(attrs.class ?? '')
-          .split(/\s+/)
-          .filter(Boolean)
-          .map((c) => '.' + c),
-      ]
-      for (const c of classes)
-        for (const sel of selectors) {
-          const css = styles['$.' + c + ' ' + sel]
-          if (css)
-            for (const [k, v] of Object.entries(css))
-              if (/^(fill|stroke|font)/.test(k)) props[k] = v
-        }
-    }
-    return React.createElement(types[tag], props, ...children.flat().map(draw))
+function attributes(node) {
+  const props = {}
+  for (const [key, value] of Object.entries(node.attrs)) {
+    if (DROPPED.test(key)) continue
+    props[key === 'aria-label' ? 'accessibilityLabel' : camel(key)] = value
   }
-  return draw(node, 0)
+  return props
 }
+renderers.svg = (root, key, styleOf, style) => {
+  function draw(node, index) {
+    if (typeof node !== 'object') return node
+    const type = types[node.tag]
+    if (!type) return null
+    const css = styleOf(node)
+    if (css.display === 'none') return null
+    const props = { key: index, ...attributes(node) }
+    for (const [name, value] of Object.entries(css)) if (DRAWN.test(name)) props[name] = value
+    return React.createElement(type, props, ...node.children.map(draw))
+  }
+  const props = { key, accessibilityRole: 'image', ...attributes(root) }
+  const css = styleOf(root)
+  for (const [name, value] of Object.entries(css)) if (DRAWN.test(name)) props[name] = value
+  const { color, ...box } = style
+  const [, , width, height] = String(root.attrs.viewBox ?? '').split(/[ ,]+/).map(Number)
+  const isSized = [box.width, box.height, root.attrs.width, root.attrs.height].some((v) => v != null)
+  props.color = color
+  props.style = !isSized && width > 0 && height > 0 ? { ...box, width: '100%', aspectRatio: width / height } : box
+  for (const side of ['width', 'height']) if (box[side] != null && box[side] !== 'auto') props[side] = box[side]
+  if (!isSized) props.width = '100%'
+  return React.createElement(Svg, props, ...root.children.map(draw))
+}
+
+export const svg = (tag, attrs, ...children) => element(tag, attrs, ...children)

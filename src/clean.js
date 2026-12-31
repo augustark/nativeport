@@ -19,7 +19,7 @@ export function elementLabel(path,node) {
   const [tag,attrs,...children]=node.arguments
   const parent=path.parentPath
   if(parent.isVariableDeclarator() && parent.node.id.name)return parent.node.id.name
-  const cls=attrs?.properties.find(p=>p.key.name==='className'||p.key.value==='className')?.value.value
+  const cls=attrs?.properties?.find(p=>p.key?.name==='className'||p.key?.value==='className')?.value.value
   if(typeof cls==='string' && cls.trim())return cls
   const fn=path.findParent(p=>p.isFunction() && (p.node.id || p.parentPath.isVariableDeclarator()))
   const context=fn?.node.id?.name ?? fn?.parent.id?.name ?? ''
@@ -29,7 +29,7 @@ export function elementLabel(path,node) {
 
 // Only remove the DOM container when every update ends its branch.
 export function directView({p,init,result,root,ids,name,source,helper}) {
-  if (root?.type!=='Identifier' || init.arguments.length>2 || init.arguments[1]?.properties.length) return
+  if (root?.type!=='Identifier' || init.arguments.length>2 || init.arguments[1]?.properties?.length!==0 && init.arguments[1]) return
   if (!['div','section','main','article','header','footer'].includes(init.arguments[0].value)) return
   const fn=p.node
   const [first,...rest]=fn.body.body.slice(0,-1)
@@ -80,27 +80,4 @@ export function directView({p,init,result,root,ids,name,source,helper}) {
   if (show.params.length) props.push('showArgs:['+show.params.map(source)+']=[]')
   if (ids.length) props.push('dependencies:{'+ids.join(',')+'}={}')
   return 'export function '+name+'({'+props.join(',')+'}) {\n'+rest.map(source).join('\n')+'\n'+text+'\n}'
-}
-
-// Lower leaf elements without guessing what an external helper returns.
-export function nativeLeaf(node,inputs,imports) {
-  const [tag,attrs,...children]=node.arguments
-  if (/^(a|dialog|form|input|textarea)$/.test(tag.value)||children.length!==1)return
-  const child=children[0]
-  if (!['StringLiteral','NumericLiteral','Identifier'].includes(child.type))return
-  const fields=attrs?.properties??[]
-  const classes=fields.find(p=>(p.key.name??p.key.value)==='className')
-  if(fields.length!==(classes?1:0) || (classes && classes.value.type!=='StringLiteral'))return
-  const text=/^(span|p|strong|small|label|h[1-6])$/.test(tag.value)
-  if(!text && (child.type==='Identifier'||tag.value==='button'))return
-  const props=Object.keys(inputs)
-  if(child.type==='Identifier' && (props.length!==1 || !/^[a-zA-Z_$][\w$]*$/.test(props[0])))return
-  const names=classes?.value.value.split(/\s+/).filter(Boolean)??[]
-  const refs=names.map(c=>'styles['+JSON.stringify(c)+']')
-  if(refs.length)imports.add('styles')
-  const style=refs.length?' style={'+(refs.length===1?refs[0]:'['+refs.join(',')+']')+'}':''
-  imports.add('Text')
-  if(!text)imports.add('View')
-  const value=props.length?'props.'+props[0]:JSON.stringify(child.value)
-  return text?'<Text'+style+'>{'+value+'}</Text>':'<View'+style+'><Text>{'+value+'}</Text></View>'
 }

@@ -1,202 +1,186 @@
-import { tokensFor, font } from './tokens.js'
 import postcss from 'postcss'
+import { tokensFor, isRoot } from './tokens.js'
+import { declare, length, parseSelector, split, IMPORTANT, NOT_APPLICABLE } from './templates/css.js'
 
-const dimensions =
-  /^(width|height|(min|max)(Width|Height)|fontSize|lineHeight|letterSpacing|borderRadius|borderWidth|top|bottom|left|right|gap|columnGap|rowGap|(margin|padding)(Left|Right|Top|Bottom)?)$/
-const enums = {
-  display: ['none', 'flex'],
-  flexDirection: ['row', 'column', 'row-reverse', 'column-reverse'],
-  flexWrap: ['wrap', 'nowrap', 'wrap-reverse'],
-  position: ['absolute', 'relative'],
-  alignItems: ['center', 'stretch', 'flex-start', 'flex-end', 'baseline'],
-  justifyContent: [
-    'center',
-    'flex-start',
-    'flex-end',
-    'space-between',
-    'space-around',
-    'space-evenly',
-  ],
-  textAlign: ['left', 'right', 'center', 'justify'],
-  fontStyle: ['normal', 'italic'],
-  overflow: ['hidden', 'visible', 'scroll'],
+const BELOW = 0.02
+
+// Returns width and height limits, { never } for the other theme, { ignored } for non-touch rules, or null.
+function mediaLimits(query, dark) {
+  if (/^print$|hover|pointer|prefers-reduced-motion/.test(query)) return { ignored: true }
+  const limits = {}
+  const tighten = (key, value) => {
+    const pick = key.startsWith('min') ? Math.max : Math.min
+    limits[key] = limits[key] === undefined ? value : pick(limits[key], value)
+  }
+  for (const part of query.toLowerCase().split(/\s+and\s+/)) {
+    if (/^(only )?(screen|all)$/.test(part)) continue
+    const scheme = /^\(prefers-color-scheme:\s*(dark|light)\)$/.exec(part)
+    if (scheme) {
+      if ((scheme[1] === 'dark') !== dark) limits.never = true
+      continue
+    }
+    const classic = /^\((min|max)-(width|height):\s*(.+)\)$/.exec(part)
+    const range = /^\((width|height)\s*(<=?|>=?)\s*(.+)\)$/.exec(part)
+    const limit = length(classic?.[3] ?? range?.[3] ?? '')
+    // In a media query, em means the browser's default font size.
+    const size = /\dem$/.test(limit) ? parseFloat(limit) * 16 : limit
+    if (typeof size !== 'number') return null
+    if (classic) tighten(classic[1] + (classic[2] === 'width' ? 'Width' : 'Height'), size)
+    else {
+      const side = range[1] === 'width' ? 'Width' : 'Height'
+      if (range[2].startsWith('<')) tighten('max' + side, range[2] === '<' ? size - BELOW : size)
+      else tighten('min' + side, range[2] === '>' ? size + BELOW : size)
+    }
+  }
+  return limits
 }
-function length(value, percent) {
-  const match = /^(-?(?:\d*\.)?\d+)(px|rem|%)?$/.exec(value)
-  if (!match) return
-  const n = Number(match[1])
-  if (match[2] === '%') return percent ? value : undefined
-  if (!match[2] && n !== 0) return
-  return match[2] === 'rem' ? n * 16 : n
+
+function nestedSelectors(selectors, parents) {
+  if (!parents) return selectors
+  const parent = ':is(' + parents.join(',') + ')'
+  return selectors.map((s) => (s.includes('&') ? s.replaceAll('&', parent) : parent + ' ' + s))
 }
-function convert(key, v) {
-  if (dimensions.test(key))
-    return length(v, /^(width|height|margin|padding|top|bottom|left|right|min|max)/.test(key))
-  if (/^(opacity|flex|flexGrow|flexShrink|zIndex)$/.test(key) && /^-?\d*\.?\d+$/.test(v))
-    return Number(v)
-  if (
-    /^(color|backgroundColor|borderColor)$/.test(key) &&
-    /^(#([\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})|transparent|white|black|red|blue|green)$/i.test(v)
-  )
-    return v
-  if (key === 'fontWeight' && /^(normal|bold|[1-9]00)$/.test(v)) return v
-  if (Object.hasOwn(enums, key) && enums[key].includes(v)) return v
-}
+
+// Rules keep selector, specificity and source order so generated apps can run the real cascade.
 export function stylesheets(sources, dark = false) {
-  const styles = Object.create(null),
-    skipped = []
   const roots = Object.entries(sources).map(([file, code]) => [file, postcss.parse(code)])
-  const resolve = tokensFor(
+  const { resolve, scoped } = tokensFor(
     roots.map(([, root]) => root),
     dark,
   )
-  const selectors = Object.create(null),
-    relativeSizes = []
-  const scopedColors = []
-  const colorTargets = []
-  for (const [file, root] of roots) {
-    for (const rule of root.nodes) {
-      if (rule.type === 'comment') continue
-      const skip = (node, reason) => skipped.push({ file, line: node.source.start.line, reason })
-      if (rule.type !== 'rule') {
-        skip(rule, '@' + rule.name)
+  const rules = [],
+    skipped = [],
+    notApplicable = [],
+    fonts = []
+
+  function declarations(nodes, skip, ignore) {
+    const normal = {},
+      important = {}
+    for (const node of nodes) {
+      if (node.type !== 'decl') continue
+      if (NOT_APPLICABLE.test(node.prop)) {
+        ignore(node, node.toString())
         continue
       }
-      const classes = rule.selectors
-        .filter((s) => /^\.[a-zA-Z_][\w-]*$/.test(s))
-        .map((s) => s.slice(1))
-      const selectorsList = rule.selectors.flatMap((s) => {
-        const suffix = /^(\.[\w-]+) :is\(([^()]+)\)$/.exec(s)
-        if (suffix) return suffix[2].split(',').map((child) => suffix[1] + ' ' + child.trim())
-        const group = /^:is\(([^()]+)\) (\.[\w-]+)$/.exec(s)
-        return group ? group[1].split(',').map((p) => p.trim() + ' ' + group[2]) : [s]
-      })
-      const extra = selectorsList.filter((s) =>
-        /^(?:body|p|h[1-6]|small|strong|span|label|button|input|textarea|li|ul|(?:\.[\w-]+)(?: > | |\.)(?:\.?[\w-]+)(?:\.[\w-]+)?)$/.test(
-          s,
-        ),
-      )
-      if (rule.selector === ':root') continue
-      if (classes.length + extra.length !== selectorsList.length) skip(rule, rule.selector)
-      if (!classes.length && !extra.length) continue
-      for (const d of rule.nodes) {
-        if (d.type === 'comment') continue
-        if (d.type !== 'decl' || d.important) {
-          skip(d, 'nested or important')
-          continue
-        }
-        const key = d.prop.replace(/-([a-z])/g, (_, c) => c.toUpperCase())
-        const v = resolve(d.value.trim())
-        if (d.prop.startsWith('--') && /^#[0-9a-f]{6}$/i.test(v))
-          for (const name of classes) scopedColors.push([name, d.prop, v])
-        if (key === 'color' && /^var\(--[\w-]+\)$/.test(d.value))
-          for (const name of classes) colorTargets.push([name, d.value.slice(4, -1)])
-        let patch = {}
-        if (key === 'font' && font(v)) patch = font(v)
-        else if (key === 'fontFamily')
-          patch = { fontFamily: v.split(',')[0].trim().replace(/["']/g, '') }
-        else if (key === 'fontSize' && /^[.\d]+em$/.test(v) && extra.length && !classes.length) {
-          for (const selector of extra) {
-            relativeSizes.push({ selector, scale: parseFloat(v), file, line: d.source.start.line })
-          }
-          continue
-        } else if (key === 'letterSpacing' && /^-?[.\d]+em$/.test(v))
-          patch = { letterSpacing: parseFloat(v) * (styles[classes[0]]?.fontSize ?? 16) }
-        else if (key === 'background' && v === 'none') patch = { backgroundColor: 'transparent' }
-        else if (key === 'background' && convert('backgroundColor', v))
-          patch = { backgroundColor: v }
-        else if (
-          ['stroke', 'fill', 'strokeLinejoin', 'strokeLinecap', 'strokeDasharray'].includes(key) &&
-          !v.includes('(')
-        )
-          patch = { [key]: v }
-        else if (key === 'strokeWidth' && Number.isFinite(Number(v)))
-          patch = { strokeWidth: Number(v) }
-        else if (
-          key === 'gridTemplateColumns' &&
-          /^([.\d]+(?:px|rem)) repeat\(\d+, minmax\(0, 1fr\)\)$/.test(v)
-        )
-          patch = {
-            gridLabel: length(v.split(' ')[0]),
-            gridColumns: Number(v.match(/repeat\((\d+)/)[1]),
-          }
-        else if (key === 'display' && v === 'flex')
-          patch = { display: 'flex', flexDirection: 'row' }
-        else if (
-          key === 'gap' &&
-          v.includes(' ') &&
-          v.split(/\s+/).length === 2 &&
-          v.split(/\s+/).every((x) => length(x) !== undefined)
-        ) {
-          const [rowGap, columnGap] = v.split(/\s+/).map((x) => length(x))
-          patch = { rowGap, columnGap }
-        } else if (/^(padding|margin)$/.test(key)) {
-          const values = v.split(/\s+/).map((x) => length(x, true))
-          if (values.length > 4 || values.includes(undefined)) {
-            skip(d, d.toString())
-            continue
-          }
-          const [t, r = t, b = t, l = r] = values
-          patch = { [key + 'Top']: t, [key + 'Right']: r, [key + 'Bottom']: b, [key + 'Left']: l }
-        } else {
-          const value = convert(key, v)
-          if (value === undefined) {
-            skip(d, d.toString())
-            continue
-          }
-          patch[key] = value
-        }
-        for (const name of extra) Object.assign((selectors[name] ??= {}), patch)
-        for (const name of classes) Object.assign((styles[name] ??= {}), patch)
+      const token = /^var\(\s*(--[\w-]+)\s*\)$/.exec(node.value)?.[1]
+      const resolved = resolve(node.value)
+      const patch =
+        (scoped.has(token) && declare(node.prop, `var(${token}, ${resolved})`)) ||
+        declare(node.prop, resolved)
+      if (patch) Object.assign(node.important ? important : normal, patch)
+      else skip(node, node.toString())
+    }
+    return { normal, important }
+  }
+
+  function visit(file, nodes, limits, parents) {
+    const note = (list) => (node, reason) =>
+      list.push({ file, line: node.source.start.line, reason })
+    const skip = note(skipped),
+      ignore = note(notApplicable)
+    for (const node of nodes) {
+      if (node.type === 'atrule') {
+        if (node.name === 'font-face') {
+          const value = (prop) => node.nodes.find((d) => d.prop === prop)?.value ?? ''
+          const urls = [...value('src').matchAll(/url\(["']?([^"')]+)["']?\)/g)].map((m) => m[1])
+          fonts.push({
+            file,
+            line: node.source.start.line,
+            family: value('font-family').replace(/["']/g, ''),
+            urls,
+          })
+        } else if (node.name === 'layer' && node.nodes) visit(file, node.nodes, limits, parents)
+        else if (node.name === 'media') {
+          const added = split(node.params, ',').length === 1 && mediaLimits(node.params, dark)
+          if (!added) skip(node, '@media ' + node.params)
+          else if (added.ignored) ignore(node, '@media ' + node.params)
+          else visit(file, node.nodes, { ...limits, ...added }, parents)
+        } else skip(node, '@' + node.name + ' ' + node.params)
+        continue
       }
+      if (node.type !== 'rule') continue
+      if (isRoot(node.selector) && node.nodes.every((d) => d.type !== 'decl' || d.prop.startsWith('--') || NOT_APPLICABLE.test(d.prop))) {
+        if (limits.minWidth ?? limits.maxWidth) skip(node, 'design tokens inside a width query')
+        continue
+      }
+      const selectors = nestedSelectors(node.selectors, parents)
+      const parsed = selectors.flatMap((selector) => {
+        try {
+          return [parseSelector(selector)]
+        } catch {
+          skip(node, selector)
+          return []
+        }
+      })
+      if (parsed.length) {
+        const { normal, important } = declarations(node.nodes, skip, ignore)
+        for (const [style, extra] of [
+          [normal, 0],
+          [important, IMPORTANT],
+        ])
+          if (Object.keys(style).length)
+            for (const { parts, score } of parsed)
+              rules.push({ parts, score: score + extra, style, limits })
+      }
+      const inner = node.nodes.filter((d) => d.type === 'rule' || d.type === 'atrule')
+      if (inner.length) visit(file, inner, limits, selectors)
     }
   }
-  for (const { selector, scale, file, line } of relativeSizes) {
-    const parent = selector.split(' ')[0].slice(1)
-    const base = styles[parent]?.fontSize
-    if (base) Object.assign((selectors[selector] ??= {}), { fontSize: base * scale })
-    else skipped.push({ file, line, reason: selector + ' font-size' })
-  }
-  for (const [parent, token, color] of scopedColors) {
-    for (const [name, target] of colorTargets) {
-      if (target === token) (selectors['.' + parent + ' .' + name] ??= {}).color = color
-    }
-  }
-  return { styles, selectors, skipped }
+  for (const [file, root] of roots) visit(file, root.nodes, {})
+  return { rules, skipped, notApplicable, fonts, styles: plainStyles(rules) }
 }
 
-export function styleModule(styles, dark) {
-  const names = new Map(),
-    unique = Object.create(null),
-    aliases = []
-  for (const [name, style] of Object.entries(styles)) {
-    const signature = JSON.stringify(style, Object.keys(style).sort())
-    if (names.has(signature)) {
-      aliases.push(JSON.stringify(name) + ':styles[' + JSON.stringify(names.get(signature)) + ']')
-    } else {
-      names.set(signature, name)
-      unique[name] = style
-    }
+// Plain class and tag styles for handwritten screens that import styles.js directly.
+function plainStyles(rules) {
+  const styles = Object.create(null)
+  for (const { parts, style, limits } of rules) {
+    const [[, tests]] = parts
+    if (parts.length > 1 || tests.length !== 1 || Object.keys(limits).length) continue
+    const [kind, name] = tests[0]
+    if (kind !== 'class' && kind !== 'tag') continue
+    Object.assign((styles[kind === 'class' ? name : '$' + name] ??= {}), style)
   }
-  const create = 'StyleSheet.create(' + JSON.stringify(unique) + ')'
-  const output = aliases.length
-    ? 'const styles=' + create + '\nexport default {...styles,' + aliases.join(',') + '}'
-    : 'export default ' + create
-  if (dark) {
-    const changes = Object.fromEntries(
-      Object.entries(dark).filter(([k, v]) => JSON.stringify(styles[k]) !== JSON.stringify(v)),
-    )
-    const light = aliases.length
-      ? 'const styles=' + create + '\nconst light={...styles,' + aliases.join(',') + '}'
-      : 'const light=' + create
-    const code =
-      "import {StyleSheet,Appearance} from 'react-native'\n" +
-      light +
-      '\nconst dark={...light,...StyleSheet.create(' +
-      JSON.stringify(changes) +
-      ')}' +
-      "\nlet active=Appearance.getColorScheme()==='dark'?dark:light\nexport {active as default}\nexport function setTheme(mode){active=mode==='dark'?dark:light}"
-    return { code, shared: aliases.length }
-  }
-  return { code: "import {StyleSheet} from 'react-native'\n" + output, shared: aliases.length }
+  for (const [name, style] of Object.entries(styles)) styles[name] = plain(style)
+  return styles
+}
+const INTERNAL = /^(--.*|grid|gridFlow|span|layout|isInline|justifyItems|scroll|translate|scale|rotate|listStyle|numberOfLines)$/
+function plain(style) {
+  const size = typeof style.fontSize === 'number' ? style.fontSize : 16
+  const entries = Object.entries(style).flatMap(([key, value]) => {
+    if (INTERNAL.test(key) || value === 'inherit' || value === 'currentColor') return []
+    if (/v[wh]$/.test(value)) return []
+    if (/^-?[\d.]+em$/.test(value)) return [[key, parseFloat(value) * size]]
+    const fallback = /^var\(--[\w-]+, (.+)\)$/.exec(value)
+    return [[key, fallback ? fallback[1] : value]]
+  })
+  const result = Object.fromEntries(entries)
+  if (style.layout) result.flexDirection ??= style.layout === 'flex' ? 'row' : 'column'
+  return result
+}
+
+const isEqual = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+
+export function styleModule(light, dark = light) {
+  const changes = Object.fromEntries(
+    Object.entries(dark.styles).filter(([name, style]) => !isEqual(style, light.styles[name])),
+  )
+  const isActive = (rule) => !rule.limits.never
+  const limitsOf = ({ never, ...sizes }) => (Object.keys(sizes).length ? sizes : 0)
+  const themed = (style, rule) => (isActive(rule) ? style : {})
+  const rows = light.rules.map((rule, i) => {
+    const day = themed(rule.style, rule),
+      night = themed(dark.rules[i].style, dark.rules[i])
+    return [rule.parts, rule.score, day, isEqual(day, night) ? 0 : night, limitsOf(rule.limits)]
+  })
+  return `import { StyleSheet, Appearance } from 'react-native'
+const light = StyleSheet.create(${JSON.stringify(light.styles)})
+const dark = { ...light, ...StyleSheet.create(${JSON.stringify(changes)}) }
+let chosen
+export const isDark = () => (chosen ?? Appearance.getColorScheme()) === 'dark'
+let active = isDark() ? dark : light
+export { active as default }
+export function setTheme(mode) { chosen = mode; active = isDark() ? dark : light }
+// [selector, specificity, light style, dark style when different, size limits]
+export const rules = ${JSON.stringify(rows)}
+`
 }

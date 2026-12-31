@@ -1,9 +1,10 @@
-﻿import fs from 'node:fs'
+import fs from 'node:fs'
 import path from 'node:path'
 import {parse} from '@babel/parser'
 import babel from '@babel/traverse'
 import globals from 'globals'
 import postcss from 'postcss'
+import { NATIVE_GLOBALS } from './web-apis.js'
 
 const skip = new Set(['node_modules','dist','build','coverage','vendor','android','ios'])
 function* walk(root, dir='') {
@@ -49,7 +50,7 @@ export function analyze(root) {
         JSXFragment:p=>issue(p.node,'JSX'),
         ReferencedIdentifier(p) {
           const name = p.node.name
-          if (!p.scope.getBinding(name) && (!Object.hasOwn(globals.builtin,name) ||
+          if (!p.scope.getBinding(name) && !NATIVE_GLOBALS.has(name) && (!Object.hasOwn(globals.builtin,name) ||
             ['globalThis','eval','Function'].includes(name))) issue(p.node,'global '+name)
         },
         MemberExpression(p) {

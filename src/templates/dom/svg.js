@@ -53,12 +53,15 @@ renderers.svg = (root, key, styleOf, style) => {
   const css = styleOf(root)
   for (const [name, value] of Object.entries(css)) if (DRAWN.test(name)) props[name] = value
   const { color, ...box } = style
+  // Android stops the app when an SVG size is not a number or a percentage.
+  for (const side of ['width', 'height']) if (box[side] === 'auto') delete box[side]
   const [, , width, height] = String(root.attrs.viewBox ?? '').split(/[ ,]+/).map(Number)
-  const isSized = [box.width, box.height, root.attrs.width, root.attrs.height].some((v) => v != null)
+  const isSet = (side) => box[side] != null || root.attrs[side] != null
+  if (!isSet('width') && !isSet('height')) box.width = '100%'
+  if (width > 0 && height > 0 && !(isSet('width') && isSet('height'))) box.aspectRatio ??= width / height
   props.color = color
-  props.style = !isSized && width > 0 && height > 0 ? { ...box, width: '100%', aspectRatio: width / height } : box
-  for (const side of ['width', 'height']) if (box[side] != null && box[side] !== 'auto') props[side] = box[side]
-  if (!isSized) props.width = '100%'
+  props.style = box
+  for (const side of ['width', 'height']) if (box[side] != null) props[side] = box[side]
   return React.createElement(Svg, props, ...root.children.map(draw))
 }
 

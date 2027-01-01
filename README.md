@@ -87,7 +87,7 @@ my-app/
     theme.ts      Styles from your CSS
     samples.ts    Sample data for the preview screens
   assets/fonts/   Local TTF and OTF fonts
-  tests/          Your tests for the plain logic, when there are any
+  tests/          Your tests that only need the converted logic
   docs/
     conversion.md     What still needs work by hand, with file and line
     conversion.json   What NativePort wrote, so it can update safely
@@ -111,6 +111,7 @@ Run `convert` again. For each file:
 | Edited by you, and its new conversion is the same as before | Kept |
 | Edited by you, and its new conversion is different | Kept and listed as a conflict |
 | A starting file you edited, such as a route, `package.json` or `samples.ts` | Kept |
+| A starting file you deleted or moved | Not created again |
 | Created by you | Never touched |
 
 To take the new version of a conflicting file, delete yours and run `convert` again. If a source file has a syntax error, NativePort names it and leaves the app unchanged.
@@ -143,7 +144,7 @@ NativePort is for JavaScript that builds its interface through a helper called l
 
 | In the web project | In the app |
 | --- | --- |
-| Modules that don't use the browser | The same code in `src/utils` |
+| Logic that doesn't use the browser | The same code in `src/utils`, even when other parts of the module need a browser |
 | Functions that build elements | React Native components |
 | `append`, `replaceChildren`, `classList`, `dataset`, `value`, `closest`, `querySelector` and similar | The same calls, redrawing the native view |
 | Click, input, change, submit, close, toggle, focus and Enter handlers | Native events with bubbling and `event.target` |

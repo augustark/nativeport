@@ -234,8 +234,8 @@ export function welcome() {
               <code>weight.html</code> open the screen with that name.
             </li>
             <li>
-              Modules that don't use the browser are copied with their imports
-              updated.
+              Logic that doesn't use the browser is kept, even when other parts
+              of its module need one. Its tests come along.
             </li>
           </ul>
           <p>
@@ -294,7 +294,8 @@ nativeport convert my-web my-app</code></pre>
             </li>
             <li>
               Starting files you edited, such as routes,
-              <code>package.json</code> and <code>samples.ts</code>, are kept.
+              <code>package.json</code> and <code>samples.ts</code>, are kept. Ones
+              you deleted or moved are not created again.
             </li>
             <li>Files you created are never touched.</li>
           </ul>

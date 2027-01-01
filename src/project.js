@@ -69,7 +69,7 @@ export async function buildProject(root, { name, helper: chosen, samples }) {
   const css = stylesheets(readStyles(root, report))
   const dark = stylesheets(readStyles(root, report), true)
   const fonts = readFonts(root, css)
-  let links = { modules: {}, svg: false }
+  let links = { modules: {}, svg: false, names: new Map(), missing: {} }
   if (helper) {
     convertModules(root, report.files, helper)
     const layout = layoutFor(report.files)
@@ -85,13 +85,14 @@ export async function buildProject(root, { name, helper: chosen, samples }) {
     }))
   }
   const { places, testPlace } = layoutFor(report.files)
+  const runnableTests = findRunnableTests(root, report.files, links.names)
   const project = new Map()
   const add = (target, data, isStarter = false) => project.set(target, { data, isStarter })
   const addCode = async (target, code) => add(target, UNTYPED + (await tidy(code)))
 
   for (const [file, row] of Object.entries(report.files)) {
     const place = places.get(file)
-    if (row.candidate) {
+    if (row.candidate || runnableTests.has(file)) {
       const target = place?.helpers ?? testPlace(file)
       const code = rewriteImports(fs.readFileSync(path.join(root, file), 'utf8'), (value) => {
         if (!value.startsWith('.')) return value
@@ -132,15 +133,39 @@ export async function buildProject(root, { name, helper: chosen, samples }) {
     screens: [...places.values()].filter((p) => p.isScreen).length,
     views: views.length,
     pieces: total((m) => m.converted) + total((m) => m.replacements),
-    utils: report.modules.candidates,
+    utils: [...project.keys()].filter((target) => target.startsWith('src/utils/')).length,
     viewsMissingHelpers: views.filter((v) => v.required.length).length,
     lostElements: total((m) => m.skipped),
     lostBehaviors: total((m) => m.losses),
     unconvertedViews: total((m) => m.factorySkips),
     lostStyles: css.skipped.length,
   }
-  add('docs/conversion.md', conversionNotes({ report, css, views, places, summary, helper }))
+  add('docs/conversion.md', conversionNotes({ report, css, views, places, summary, helper, missing: links.missing }))
   return { project, helper, views, summary, unreadable }
+}
+// Tests run when they need no browser and every name they import was converted.
+function findRunnableTests(root, files, names) {
+  const verdicts = new Map()
+  function isRunnable(file) {
+    if (files[file]?.candidate) return true
+    if (!files[file]?.test) return false
+    if (verdicts.has(file)) return verdicts.get(file)
+    verdicts.set(file, true)
+    const code = fs.readFileSync(path.join(root, file), 'utf8')
+    const imports = files[file].issues.length
+      ? []
+      : parse(code, { sourceType: 'module', plugins: ['jsx'] }).program.body.filter((node) => node.source?.value.startsWith('.'))
+    const verdict =
+      !files[file].issues.length &&
+      imports.every(({ source, specifiers }) => {
+        const target = posix.join(posix.dirname(file), source.value)
+        const isConverted = specifiers?.length && specifiers.every((s) => names.get(target)?.has(s.imported?.name))
+        return isConverted || isRunnable(target)
+      })
+    verdicts.set(file, verdict)
+    return verdict
+  }
+  return new Set(Object.keys(files).filter((file) => files[file].test && isRunnable(file)))
 }
 const FAILED = 'analysis failed: '
 const unreadableFiles = ({ files, styles }) =>

@@ -20,6 +20,10 @@ const DEPENDENCIES = {
   react: '19.3.0',
   'react-dom': '19.3.0',
   'react-native': '0.88.1',
+  // Expo Router brings these three in. Without a pinned version, npm picks one that Android builds reject.
+  'react-native-gesture-handler': '~3.3.0',
+  'react-native-reanimated': '4.7.1',
+  'react-native-worklets': '0.13.0',
   'react-native-safe-area-context': '~5.11.1',
   'react-native-screens': '~4.30.1',
   'react-native-svg': '15.16.0',

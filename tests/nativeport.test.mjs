@@ -8,6 +8,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { analyze } from '../src/analyze.js'
 import { components } from '../src/components.js'
 
@@ -224,6 +225,22 @@ test('links named imports and skips browser-only declarations in mixed files', (
   assert.match(viewCode, /title=helpers\.title,bad/)
   assert.match(viewCode, /from '\.\/helpers'/)
 })
+test('keeps plain logic that is blocked by one import, with its setup statements and tests', async (t) => {
+  const { web, app, read, inApp } = workspace(t, 'hello')
+  const write = (name, code) => fs.writeFileSync(path.join(web, name), code)
+  write('store.js', "export const idOf = (n) => 'id-' + n\nexport const open = () => indexedDB.open('x')")
+  write('names.js', "import { idOf, open } from './store.js'\nconst known = new Map()\nfor (const n of ['a', 'b']) known.set(idOf(n), n)\nexport const isKnown = (id) => known.has(id)\nexport const load = () => open()")
+  write('names.test.mjs', "import test from 'node:test'\nimport assert from 'node:assert/strict'\nimport { isKnown } from './names.js'\ntest('known', () => assert.ok(isKnown('id-b')))")
+  write('load.test.mjs', "import { load } from './names.js'\nload()")
+  await convert(web, app)
+  assert.match(read('src/utils/names.ts'), /^for \(const n/m)
+  assert.doesNotMatch(read('src/utils/store.ts') + read('src/utils/names.ts'), /indexedDB|load/)
+  assert.match(read('docs/conversion.md'), /names\.js .*Not converted: load/)
+  assert.ok(!fs.existsSync(inApp('tests/load.test.mjs')))
+  const { isKnown } = await import(pathToFileURL(inApp('src/utils/names.ts')))
+  assert.deepEqual([isKnown('id-b'), isKnown('id-c')], [true, false])
+  assert.match(read('tests/names.test.mjs'), /src\/utils\/names\.ts/)
+})
 test('theme tokens, font shorthand, grid and SVG descendants', () => {
   const sources = {
     'style.css':
@@ -235,6 +252,16 @@ test('theme tokens, font shorthand, grid and SVG descendants', () => {
   assert.deepEqual(dark.rules[1].style, { fill: '#ffffff', strokeWidth: 2 })
   assert.equal(stylesheets(sources).rules[1].style.fill, '#222222')
   assert.equal(dark.rules[2].style.grid.length, 8)
+})
+test('an automatic SVG size never reaches the native view, which only accepts numbers', () => {
+  const { output } = components("function chart(){return h('svg',{viewBox:'0 0 100 50'},h('path',{d:'M0 0'}))}", 'h')
+  for (const css of ['svg{height:auto}', 'svg{width:100%;height:auto}', 'svg{width:40px;height:20px}']) {
+    const { Chart } = loadDraft(output, css)
+    const [{ props }] = mount(Chart).find('Svg')
+    assert.doesNotMatch(JSON.stringify([props.width, props.height, props.style]), /auto/)
+    assert.equal(props.style.aspectRatio, css.includes('20px') ? undefined : 2)
+    assert.equal(props.width, css.includes('40px') ? 40 : '100%')
+  }
 })
 test('native form submission, dialog dismissal and decimal keyboard', () => {
   const result = components(
@@ -478,6 +505,7 @@ test('converting again updates the app and never overwrites edits', async (t) =>
   fs.writeFileSync(inApp('src/app/index.tsx'), 'my home')
   fs.writeFileSync(inApp('src/screens/home/index.tsx'), 'my screen')
   fs.writeFileSync(inApp('src/mine.ts'), 'mine')
+  fs.rmSync(inApp('src/app/home.tsx'))
   assert.deepEqual((await diff(web, app)).conflict, [])
 
   const source = path.join(web, 'home.js')
@@ -500,6 +528,7 @@ test('converting again updates the app and never overwrites edits', async (t) =>
   assert.ok(!fs.existsSync(inApp('src/utils/extra.ts')))
   assert.match(read('src/screens/home/index.tsx'), /h3/)
   assert.equal(read('src/mine.ts'), 'mine')
+  assert.ok(!fs.existsSync(inApp('src/app/home.tsx')), 'a deleted starting file stays deleted')
 })
 test('a source file with a mistake leaves the app unchanged', async (t) => {
   const { web, app, inApp, read } = workspace(t, 'hello')

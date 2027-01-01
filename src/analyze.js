@@ -6,6 +6,8 @@ import globals from 'globals'
 import postcss from 'postcss'
 import { NATIVE_GLOBALS } from './web-apis.js'
 
+// Converted tests run in Node, so these are not browser features there.
+const NODE_ONLY = new Set(['process', 'Buffer', 'Blob', 'TextEncoder', 'TextDecoder', 'crypto', 'atob', 'btoa'])
 const skip = new Set(['node_modules','dist','build','coverage','vendor','android','ios'])
 function* walk(root, dir='') {
   for (const entry of fs.readdirSync(path.join(root,dir),{withFileTypes:true})) {
@@ -50,12 +52,12 @@ export function analyze(root) {
         JSXFragment:p=>issue(p.node,'JSX'),
         ReferencedIdentifier(p) {
           const name = p.node.name
-          if (!p.scope.getBinding(name) && !NATIVE_GLOBALS.has(name) && (!Object.hasOwn(globals.builtin,name) ||
+          if (!p.scope.getBinding(name) && !NATIVE_GLOBALS.has(name) && !(row.test && NODE_ONLY.has(name)) && (!Object.hasOwn(globals.builtin,name) ||
             ['globalThis','eval','Function'].includes(name))) issue(p.node,'global '+name)
         },
         MemberExpression(p) {
           const key = p.node.computed ? p.node.property.value : p.node.property.name
-          if (/^(classList|innerHTML|textContent|querySelector(All)?|appendChild|replaceChildren|addEventListener|createElement)$/.test(key))
+          if (/^(classList|innerHTML|textContent|querySelector(All)?|appendChild|replaceChildren|addEventListener|createElement|createObjectURL|revokeObjectURL)$/.test(key))
             issue(p.node,'DOM .'+key)
         }
       })

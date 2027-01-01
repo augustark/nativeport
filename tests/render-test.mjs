@@ -36,6 +36,7 @@ export function loadDraft(
       Appearance: { getColorScheme: () => scheme },
       StyleSheet: { create: (sheet) => sheet },
     },
+    'react-native-svg': new Proxy({}, { get: (_, name) => String(name) }),
   }
   function load(text) {
     const { code } = transformSync(text, {
@@ -56,6 +57,7 @@ export function loadDraft(
   modules.css = load(template('css.js'))
   modules.styles = load(styleModule(stylesheets(sources), stylesheets(sources, true)))
   modules.runtime = load(runtime)
+  load(template('svg.js'))
   return load(code)
 }
 export function mount(component, props = {}) {

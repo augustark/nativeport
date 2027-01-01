@@ -30,7 +30,9 @@ export function planUpdate(app, project, record) {
     const next = hash(name, data)
     const current = onDisk(name)
     files[name] = next
-    if (current === undefined) plan.add.push(name)
+    const isDeletedStarter = isStarter && current === undefined && known[name]
+    if (isDeletedStarter) files[name] = known[name]
+    else if (current === undefined) plan.add.push(name)
     else if (current === next) plan.same.push(name)
     else if (current === known[name]) plan.update.push(name)
     else {

@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       name="description"
-      content="NativePort guide. Convert a JavaScript web project into an Expo app, compare the two and keep the app up to date."
+      content="NativePort guide. Convert a JavaScript web project into an Expo app, or HTML mockups into React or Next, compare the two and keep the app up to date."
     />
     <title>NativePort · Developer guide</title>
     <link rel="stylesheet" href="./style.css" />
@@ -33,7 +33,8 @@
     <div class="layout">
       <nav aria-label="Guide">
         <strong>Get started</strong> <a href="#start">Quick start</a
-        ><a href="#commands">Commands</a><a href="#input">What converts</a>
+        ><a href="#commands">Commands</a><a href="#input">What converts</a
+        ><a href="#html">HTML mockups</a>
         <strong>Work on the app</strong>
         <a href="#output">What you get</a><a href="#update">Update the app</a
         ><a href="#samples">Sample data</a><a href="#finish">Finish a screen</a>
@@ -64,6 +65,42 @@ npm start</code></pre>
             Replace <code>my-web</code> with your project folder and
             <code>my-app</code> with a new folder outside it.
           </p>
+          <h3>HTML mockups</h3>
+          <p>For HTML pages, say which kind of app you want.</p>
+          <pre><code>nativeport convert mockups my-app --to next
+cd my-app
+npm install
+npm run dev</code></pre>
+          <dl>
+            <dt>mockups</dt>
+            <dd>
+              Your source: the folder with your HTML, CSS and JS. Type the name
+              or path of your own folder, or of one page such as
+              <code>designs/home.html</code>. It is only read, never changed.
+            </dd>
+            <dt>my-app</dt>
+            <dd>
+              The app folder that NativePort creates, and updates on later
+              runs. Choose any name. It must be new or empty, and outside the
+              source folder.
+            </dd>
+            <dt>--to</dt>
+            <dd>
+              The kind of app to make. The next word is your choice. You need it
+              only the first time, because the app remembers it.
+            </dd>
+            <dt>next</dt>
+            <dd>
+              Your choice for <code>--to</code>. <code>next</code> makes a
+              Next.js website and <code>react</code> makes a React website on
+              Vite. <code>expo</code>, the default, makes a phone app from a
+              JavaScript project, not from HTML pages yet.
+            </dd>
+          </dl>
+          <p>
+            <code>mockups</code> and <code>my-app</code> are example names. Put
+            quotes around a path that has spaces.
+          </p>
           <div class="preview">
             <div>
               <small>Web · home.js</small
@@ -82,8 +119,8 @@ npm start</code></pre>
         <section id="commands">
           <h2>Commands</h2>
           <p>
-            <code>SOURCE</code> is your web project. <code>APP</code> is the
-            Expo app folder. Only <code>convert</code> and
+            <code>SOURCE</code> is your web project or mockups folder, or one
+            HTML page. <code>APP</code> is the app folder. Only <code>convert</code> and
             <code>preview</code> write to the app, and nothing changes your web
             project.
           </p>
@@ -106,7 +143,7 @@ nativeport check SOURCE check.md</code></pre>
           <dl>
             <dt>What it is</dt>
             <dd>
-              The converter. The first run creates a complete Expo project.
+              The converter. The first run creates a complete project.
               Later runs update it.
             </dd>
             <dt>What it is for</dt>
@@ -150,12 +187,39 @@ nativeport check SOURCE check.md</code></pre>
             </dd>
           </dl>
           <p>
-            The <b>Screen</b> menu changes the converted app only. Move to the
-            matching page in the original yourself. The original runs at a new
+            The <b>Page</b> menu changes both sides for HTML mockups. For an
+            Expo app it changes the converted side only, so move to the matching
+            page in the original yourself. The <b>View</b> menu has side by
+            side, overlay and code. The original runs at a new
             address, so it starts without your saved data. Press Ctrl+C to stop.
           </p>
+          <h3 id="compare">compare</h3>
+          <pre><code>nativeport compare SOURCE APP</code></pre>
+          <dl>
+            <dt>What it is</dt>
+            <dd>
+              A measured check of a React or Next app in Google Chrome. It saves
+              a report with screenshots in <code>compare-report</code>.
+            </dd>
+            <dt>What it is for</dt>
+            <dd>
+              Finding differences in layout, style and behavior. Run
+              <code>npm install</code> in the app first.
+            </dd>
+          </dl>
           <h3>Options</h3>
           <dl>
+            <dt>--to TARGET</dt>
+            <dd>
+              The kind of app: <code>next</code>, <code>react</code> or
+              <code>expo</code>. HTML pages need <code>next</code> or
+              <code>react</code>.
+            </dd>
+            <dt>--snapshot</dt>
+            <dd>
+              For HTML pages. Converts the screen as its script drew it, and
+              leaves the script off.
+            </dd>
             <dt>--helper NAME</dt>
             <dd>
               The function that builds elements. Needed only if NativePort can't
@@ -182,8 +246,9 @@ nativeport check SOURCE check.md</code></pre>
             </dd>
           </dl>
           <p>
-            The first three work with <code>convert</code>,
-            <code>diff</code> and <code>preview</code>. The helper and name are
+            The first five work with <code>convert</code>,
+            <code>diff</code> and <code>preview</code>. The helper and samples
+            are for Expo only. The target, snapshot, helper and name are
             remembered after the first run.
           </p>
           <aside>
@@ -241,7 +306,23 @@ export function welcome() {
           <p>
             Hover styles, animations, gradients, pseudo-elements, gestures,
             canvas, video, browser storage and WOFF fonts need work by hand.
-            React, Vue, TypeScript and plain HTML projects are not converted.
+            React, Vue and TypeScript projects are not converted. Plain HTML pages convert to React or Next with <code>--to react</code> or <code>--to next</code>.
+          </p>
+        </section>
+        <section id="html">
+          <h2>HTML mockups to React or Next</h2>
+          <pre><code>nativeport convert mockups my-app --to next
+cd my-app
+npm install
+cd ..
+nativeport preview mockups my-app
+nativeport compare mockups my-app</code></pre>
+          <p>
+            The markup becomes React components and the CSS is copied unchanged.
+            The original script runs after React draws the page. Add
+            <code>--snapshot</code> to convert the screen as its script drew it,
+            and write the behavior yourself. <code>compare</code> measures both
+            versions in Chrome and saves a report with screenshots.
           </p>
         </section>
         <section id="output">

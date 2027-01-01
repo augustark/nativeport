@@ -9,55 +9,85 @@
 body { margin: 0; height: 100vh; display: grid; grid-template-rows: auto 1fr; font: 15px/1.4 system-ui, sans-serif; }
 header { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line); }
 label { display: flex; gap: 8px; align-items: center; }
-select { font: inherit; min-height: 34px; }
-main { display: flex; justify-content: center; gap: 24px; padding: 16px; min-height: 0; overflow: auto; }
-section { display: grid; grid-template-rows: auto 1fr; gap: 8px; width: var(--width, 390px); flex: none; }
+select { font: inherit; min-height: 34px; max-width: 22rem; }
+main { display: flex; gap: 24px; padding: 16px; min-height: 0; overflow: auto; }
+main > * { margin-inline: auto; }
+section { display: grid; grid-template-rows: auto 1fr; gap: 8px; width: var(--width, 390px); flex: none; min-height: 0; }
+#code { width: min(44rem, 90vw); }
 h1, h2 { margin: 0; font-size: 15px; }
-iframe { width: 100%; height: 100%; border: 1px solid var(--line); border-radius: 12px; background: Canvas; }
+iframe, pre { width: 100%; height: 100%; margin: 0; border: 1px solid var(--line); border-radius: 12px; background: Canvas; }
+pre { padding: 12px; overflow: auto; font: 13px/1.5 ui-monospace, Consolas, monospace; }
+.overlay { position: relative; gap: 0; }
+.overlay section { margin-inline: auto; }
+.overlay #right { position: absolute; top: 16px; bottom: 16px; left: 50%; translate: -50%; opacity: var(--mix, 0.5); pointer-events: none; }
+.overlay #right h2 { visibility: hidden; }
+[hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <header>
   <h1>Original and converted</h1>
-  <label>Screen <select id="route"></select></label>
-  <label>Width <select id="width"><option value="390">Phone, 390</option><option value="768">Tablet, 768</option></select></label>
+  <label>Page <select id="route"></select></label>
+  <label>Width <select id="width"><option value="390">Phone, 390</option><option value="768">Tablet, 768</option><option value="1280">Desktop, 1280</option></select></label>
+  <label>View <select id="view"><option value="beside">Side by side</option><option value="overlay">Overlay</option><option value="code">Converted and code</option></select></label>
+  <label id="mixer" hidden>Converted <input type="range" id="mix" min="0" max="100" value="50"></label>
   <span id="status" role="status"></span>
 </header>
 <main>
-  <section><h2>Original</h2><iframe id="original" title="Original site"></iframe></section>
-  <section><h2>Converted</h2><iframe id="converted" title="Converted app"></iframe></section>
+  <section id="left"><h2>Original</h2><iframe id="original" title="Original site"></iframe></section>
+  <section id="right"><h2>Converted</h2><iframe id="converted" title="Converted app"></iframe></section>
+  <section id="code" hidden><label><span>File</span> <select id="file"></select></label><pre id="source" tabindex="0"></pre></section>
 </main>
 <script>
 const byId = (id) => document.getElementById(id)
 const POLL_MS = 1500
 let state, isReady = false
-const showConverted = () => { byId('converted').src = state.converted + byId('route').value }
+const chosen = () => state.pages.find((page) => page.converted === byId('route').value) ?? state.pages[0]
+function showOriginal() {
+  if (state.original) byId('original').src = state.original + chosen().original
+  else byId('original').srcdoc = 'Run the preview with --url to show your site here.'
+}
+const showConverted = () => { byId('converted').src = state.converted + chosen().converted }
+function showPage() { showOriginal(); if (isReady) showConverted() }
+async function showCode() {
+  if (byId('view').value !== 'code') return
+  byId('source').textContent = await (await fetch('/code?file=' + encodeURIComponent(byId('file').value))).text()
+}
 async function isRunning(url) {
   try { await fetch(url, { mode: 'no-cors' }); return true } catch { return false }
 }
-function fillRoutes(paths) {
-  const chosen = byId('route').value || '/'
-  byId('route').replaceChildren(...['/', ...paths].map((path) => new Option(path === '/' ? 'All screens' : path.slice(1), path, false, path === chosen)))
+function fill(select, options) {
+  const value = select.value
+  select.replaceChildren(...options.map(([text, key]) => new Option(text, key, false, key === value)))
 }
 async function poll() {
   try {
     const next = await (await fetch('/state')).json()
-    if (!state) {
-      if (next.original) byId('original').src = next.original
-      else byId('original').srcdoc = 'Run the preview with --url to show your site here.'
-    } else if (next.version !== state.version && next.original) byId('original').src = next.original
-    if (JSON.stringify(next.paths) !== JSON.stringify(state?.paths)) fillRoutes(next.paths)
+    const last = state
     state = next
+    if (JSON.stringify(next.pages) !== JSON.stringify(last?.pages)) fill(byId('route'), next.pages.map((page) => [page.title, page.converted]))
+    if (JSON.stringify(next.files) !== JSON.stringify(last?.files)) fill(byId('file'), next.files.map((file) => [file, file]))
+    if (!last) showOriginal()
+    else if (next.version !== last.version) { next.kind === 'expo' ? showOriginal() : showPage(); showCode() }
+    byId('status').textContent = isReady ? next.status : 'Starting the converted app'
     if (!isReady) {
-      byId('status').textContent = 'Starting the converted app'
       isReady = await isRunning(state.converted)
-      if (isReady) { byId('status').textContent = ''; showConverted() }
+      if (isReady) { byId('status').textContent = next.status; showConverted() }
     }
   } catch { byId('status').textContent = 'The preview has stopped' }
   setTimeout(poll, POLL_MS)
 }
-byId('route').onchange = showConverted
+byId('route').onchange = () => { showPage(); const name = chosen().converted.split('/').pop().replace(/\.html$/, ''); const match = state.files.find((file) => file.includes('/' + (name || 'index') + '/') && file.endsWith('page.tsx')); if (match) { byId('file').value = match; showCode() } }
 byId('width').onchange = (event) => document.body.style.setProperty('--width', event.target.value + 'px')
+byId('mix').oninput = (event) => document.body.style.setProperty('--mix', event.target.value / 100)
+byId('file').onchange = showCode
+byId('view').onchange = ({ target: { value } }) => {
+  document.querySelector('main').classList.toggle('overlay', value === 'overlay')
+  byId('mixer').hidden = value !== 'overlay'
+  byId('left').hidden = value === 'code'
+  byId('code').hidden = value !== 'code'
+  showCode()
+}
 poll()
 </script>
 </body>

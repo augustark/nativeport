@@ -1,9 +1,9 @@
 {
   "name": "nativeport",
   "version": "1.0.0",
-  "description": "Converts a JavaScript web project into an Expo app.",
+  "description": "Converts a JavaScript web project into an Expo app, and HTML mockups into React or Next.",
   "scripts": {
-    "test": "node tests/nativeport.test.mjs",
+    "test": "node --test tests/nativeport.test.mjs tests/html.test.mjs",
     "demo": "node cli.js convert examples/hello/web output --samples examples/hello/samples.ts",
     "test:parity": "node tests/parity.mjs"
   },
@@ -12,6 +12,7 @@
     "@babel/parser": "^7.29.21",
     "@babel/traverse": "^7.29.20",
     "globals": "^16.5.0",
+    "parse5": "^8.1.1",
     "postcss": "^8.5.35",
     "prettier": "^3.10.3"
   },

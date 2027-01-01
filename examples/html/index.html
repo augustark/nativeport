@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Garden &amp; tasks</title>
+<meta name="description" content="A small example">
+<link rel="icon" href="images/leaf.svg">
+<link rel="stylesheet" href="style.css">
+<style>
+.total { font-size: 1.5rem; }
+</style>
+</head>
+<body class="garden" data-view="home">
+<header><strong>Garden</strong><nav aria-label="Pages"><a href="index.html" aria-current="page">Home</a> <a href="plants.html#beds">Plants</a> <a href="https://example.com/">Help</a></nav></header>
+<main>
+  <section class="wide" id="week">
+    <h1>This <em>week</em> in the garden</h1>
+    <p>You have <b id="count">0</b> <span class="tag">open</span> <span class="tag">tasks</span> &mdash; keep going.</p>
+    <ul class="cards">
+      <li class="card"><h3>Water</h3><p>Every morning</p></li>
+      <li class="card"><h3>Weed</h3><p>Twice a week</p></li>
+      <li class="card"><h3>Prune</h3><p>Once a month</p></li>
+    </ul>
+  </section>
+  <form id="tasks">
+    <h2>Tasks</h2>
+    <label for="name">New task</label>
+    <input id="name" value="Plant beans" maxlength="40" autocomplete="off">
+    <select aria-label="When"><option>Today</option><option selected>Tomorrow</option></select>
+    <label><input type="checkbox" checked> Remind me</label>
+    <button>Add</button>
+    <ul id="list"></ul>
+  </form>
+  <section id="side">
+    <h2>Notes</h2>
+    <textarea aria-label="Note" rows="3">Buy seeds
+and soil</textarea>
+    <p class="total" id="message" style="--gap: 2px; margin-top: 4px"></p>
+    <button type="button" onclick="greet('Ada')">Greet</button>
+    <button type="button" id="open">About</button>
+    <svg width="48" height="24" viewBox="0 0 48 24" aria-hidden="true"><path d="M2 20L16 6l12 10L46 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    <img src="images/leaf.svg" alt="Leaf" width="24" height="24">
+  </section>
+</main>
+<dialog id="about"><h2>About</h2><p>An example for NativePort.</p><button type="button" onclick="this.closest('dialog').close()">Close</button></dialog>
+<script src="shared.js"></script>
+<script>
+const tasks = [{ name: 'Sow carrots', isDone: false }, { name: 'Fix the fence', isDone: true }];
+function showTasks() {
+  byId('count').textContent = tasks.filter((task) => !task.isDone).length;
+  byId('list').innerHTML = tasks.map((task, i) => `<li class="${task.isDone ? 'done' : ''}"><button type="button" onclick="toggleTask(${i})">${task.name}</button></li>`).join('');
+}
+function toggleTask(i) { tasks[i].isDone = !tasks[i].isDone; showTasks(); }
+byId('tasks').addEventListener('submit', (event) => {
+  event.preventDefault();
+  tasks.push({ name: byId('name').value, isDone: false });
+  showTasks();
+});
+byId('open').addEventListener('click', () => byId('about').showModal());
+window.addEventListener('DOMContentLoaded', showTasks);
+</script>
+</body>
+</html>
